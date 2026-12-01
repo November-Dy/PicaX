@@ -327,46 +327,49 @@ enum BackupService {
         return BackupImportPreview(backup: backup, data: data)
     }
 
+    @MainActor
     static func importBackup(
         _ backup: PicaXBackup,
         mode: BackupImportMode,
         archiveData: Data? = nil,
-        defaults: UserDefaults = .standard,
-        postsNotification: Bool = true
+        defaults: UserDefaults = .standard
     ) async throws {
-        let plan = try makeImportPlan(for: backup, mode: mode, defaults: defaults)
-        let downloadTransaction: DownloadFilesTransaction?
-        if let downloadImport = plan.downloadImport {
-            downloadTransaction = try await DownloadFilesTransaction.prepare(
-                files: downloadImport.files,
-                archiveData: archiveData,
-                mode: downloadImport.mode
-            )
-        } else {
-            downloadTransaction = nil
-        }
+        try await DownloadFileMutationCoordinator.shared.withExclusiveAccess {
+            let plan = try makeImportPlan(for: backup, mode: mode, defaults: defaults)
+            let downloadTransaction: DownloadFilesTransaction?
+            if let downloadImport = plan.downloadImport {
+                downloadTransaction = try await DownloadFilesTransaction.prepare(
+                    files: downloadImport.files,
+                    archiveData: archiveData,
+                    mode: downloadImport.mode
+                )
+            } else {
+                downloadTransaction = nil
+            }
 
-        do {
-            try await downloadTransaction?.commit()
-            try PicaXSQLiteStore.applyRestoreOrThrow(plan.sqlite)
-            for key in plan.defaultKeysToRemove {
-                defaults.removeObject(forKey: key)
-            }
-            for (key, value) in plan.defaults {
-                defaults.set(value, forKey: key)
-            }
-            await downloadTransaction?.finalize()
-        } catch {
-            let importError = error
             do {
-                try await downloadTransaction?.rollback()
+                try await downloadTransaction?.commit()
+                let sqlitePayload = plan.sqlite
+                try await Task.detached(priority: .utility) {
+                    try PicaXSQLiteStore.applyRestoreOrThrow(sqlitePayload)
+                }.value
+                for key in plan.defaultKeysToRemove {
+                    defaults.removeObject(forKey: key)
+                }
+                for (key, value) in plan.defaults {
+                    defaults.set(value, forKey: key)
+                }
+                await downloadTransaction?.finalize()
             } catch {
-                throw BackupArchiveError.rollbackFailed
+                let importError = error
+                do {
+                    try await downloadTransaction?.rollback()
+                } catch {
+                    throw BackupArchiveError.rollbackFailed
+                }
+                throw importError
             }
-            throw importError
-        }
-        defaults.synchronize()
-        if postsNotification {
+            defaults.synchronize()
             NotificationCenter.default.post(name: .picaxBackupDidImport, object: nil)
         }
     }

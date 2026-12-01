@@ -1,15 +1,48 @@
 import SwiftUI
 
+private struct DownloadedChapterAlert: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+    let chapter: DownloadedChapterRecord?
+
+    static func confirmation(record: DownloadRecord, chapter: DownloadedChapterRecord) -> Self {
+        Self(
+            title: "删除“\(chapter.chapter.title)”？",
+            message: "将永久删除“\(record.item.title)”的这个分集及其本地文件，且无法恢复。",
+            chapter: chapter
+        )
+    }
+
+    static func failure(_ message: String) -> Self {
+        Self(title: "删除失败", message: message, chapter: nil)
+    }
+}
+
 struct DownloadedComicInfoSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var downloadService: DownloadService
     @EnvironmentObject private var readingHistory: ReadingHistoryService
     @AppStorage(DownloadSettingsKey.recordsDownloadedReadingHistory) private var recordsDownloadedReadingHistory = true
 
-    let record: DownloadRecord
+    @State private var record: DownloadRecord
     let service: ComicContentService
     let openReader: (DownloadedComicReaderRequest) -> Void
     let openSearch: (DownloadedComicSearchRequest) -> Void
+    @State private var chapterAlert: DownloadedChapterAlert?
+    @State private var deletingChapterIndex: Int?
+
+    init(
+        record: DownloadRecord,
+        service: ComicContentService,
+        openReader: @escaping (DownloadedComicReaderRequest) -> Void,
+        openSearch: @escaping (DownloadedComicSearchRequest) -> Void
+    ) {
+        _record = State(initialValue: record)
+        self.service = service
+        self.openReader = openReader
+        self.openSearch = openSearch
+    }
 
     var body: some View {
         PicaxNavigationContainer {
@@ -33,6 +66,14 @@ struct DownloadedComicInfoSheet: View {
                                 DownloadedChapterRow(chapter: chapter)
                             }
                             .buttonStyle(.plain)
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    chapterAlert = .confirmation(record: record, chapter: chapter)
+                                } label: {
+                                    Label("删除此分集", systemImage: "trash")
+                                }
+                                .disabled(deletingChapterIndex != nil)
+                            }
                         }
                     }
                 }
@@ -53,6 +94,7 @@ struct DownloadedComicInfoSheet: View {
                     }
                 )
             }
+            .disabled(deletingChapterIndex != nil)
             .navigationTitle("已下载")
             .picaxNavigationBarTitleDisplayModeInline()
             .picaxSensitiveImageContent(localCoverURL != nil)
@@ -64,7 +106,33 @@ struct DownloadedComicInfoSheet: View {
                         Image(systemName: "xmark")
                     }
                     .accessibilityLabel("关闭")
+                    .disabled(deletingChapterIndex != nil)
                 }
+            }
+            .interactiveDismissDisabled(deletingChapterIndex != nil)
+            .onChange(of: downloadService.records) { records in
+                guard let updatedRecord = records.first(where: { $0.id == record.id }) else {
+                    dismiss()
+                    return
+                }
+                record = updatedRecord
+            }
+            .alert(item: $chapterAlert) { alert in
+                if let chapter = alert.chapter {
+                    return Alert(
+                        title: Text(alert.title),
+                        message: Text(alert.message),
+                        primaryButton: .destructive(Text("删除")) {
+                            removeChapter(chapter)
+                        },
+                        secondaryButton: .cancel(Text("取消"))
+                    )
+                }
+                return Alert(
+                    title: Text(alert.title),
+                    message: Text(alert.message),
+                    dismissButton: .default(Text("好"))
+                )
             }
         }
     }
@@ -161,6 +229,24 @@ struct DownloadedComicInfoSheet: View {
 
     private func compactChapterIndex(for originalIndex: Int) -> Int? {
         localChapterIndexes.firstIndex(of: originalIndex)
+    }
+
+    private func removeChapter(_ chapter: DownloadedChapterRecord) {
+        guard deletingChapterIndex == nil else { return }
+        deletingChapterIndex = chapter.index
+        let recordID = record.id
+
+        Task { @MainActor in
+            defer { deletingChapterIndex = nil }
+            do {
+                try await downloadService.removeDownloadedChapter(
+                    recordID: recordID,
+                    chapterIndex: chapter.index
+                )
+            } catch {
+                chapterAlert = .failure(error.localizedDescription)
+            }
+        }
     }
 }
 
