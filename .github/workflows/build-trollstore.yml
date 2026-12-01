@@ -64,6 +64,41 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             test
 
+      # The TrollStore IPA does not need the Watch app. Building it with
+      # `-sdk iphoneos` fails because the command-line SDKROOT override makes
+      # the Watch App link step resolve SwiftPM products (CryptoSwift.o etc.)
+      # under Release-iphoneos instead of Release-watchos. Strip the Watch
+      # target dependency and the Embed Watch Content phase for this build.
+      - name: Remove Watch app from iOS target
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          sudo gem install xcodeproj --no-document
+
+          ruby <<'RUBY'
+          require 'xcodeproj'
+
+          project = Xcodeproj::Project.open('PicaX.xcodeproj')
+          app = project.targets.find { |t| t.name == 'PicaX' }
+          watch = project.targets.find { |t| t.name == 'PicaX Watch App' }
+          abort 'error: PicaX or PicaX Watch App target not found' unless app && watch
+
+          app.copy_files_build_phases
+             .select { |phase| phase.name == 'Embed Watch Content' }
+             .each do |phase|
+            phase.files.each(&:remove_from_project)
+            phase.remove_from_project
+          end
+
+          app.dependencies
+             .select { |dep| dep.target == watch }
+             .each(&:remove_from_project)
+
+          project.save
+          puts 'Removed Watch app dependency and Embed Watch Content phase.'
+          RUBY
+
       - name: Build unsigned iOS app
         shell: bash
         env:
