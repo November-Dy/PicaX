@@ -238,7 +238,8 @@ private struct FavoritesCollectionPage: View {
                             await prepareReadAll()
                         }
                     },
-                    loadMore: favoriteLoadMoreAction
+                    loadMore: favoriteLoadMoreAction,
+                    removeFavorite: removeFavoriteAction
                 )
                 .refreshable {
                     await load(force: true)
@@ -337,6 +338,22 @@ private struct FavoritesCollectionPage: View {
                 await loadMoreRemoteFavorites()
             }
         }
+    }
+
+    private var removeFavoriteAction: ((ComicListItem) -> Void)? {
+        guard case .local = source else { return nil }
+        return removeLocalFavorite
+    }
+
+    private func removeLocalFavorite(_ item: ComicListItem) {
+        guard case .local(let folder) = source else { return }
+        filterTask?.cancel()
+        filterTask = nil
+        service.removeLocalFavorite(item: item, folder: folder)
+        let id = item.readingHistoryID
+        comics.removeAll { $0.readingHistoryID == id }
+        filteredComics.removeAll { $0.readingHistoryID == id }
+        loadedComicIDs.remove(id)
     }
 
     private var canOpenDownloadSheet: Bool {

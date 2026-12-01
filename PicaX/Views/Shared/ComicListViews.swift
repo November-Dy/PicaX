@@ -30,6 +30,7 @@ struct ComicListSection: View {
     var isPreparingReadAll = false
     var readAllAction: (() -> Void)?
     var loadMore: (() -> Void)?
+    var removeFavorite: ((ComicListItem) -> Void)?
     @State private var detailRequest: ComicListDetailRequest?
     @State private var readerRequest: ComicListReaderRequest?
     @State private var readingListRequest: ReadingListRequest?
@@ -168,6 +169,15 @@ struct ComicListSection: View {
                         totalVisibleCount: totalVisibleCount
                     )
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 12))
+                    .swipeActions(edge: .trailing) {
+                        if let removeFavorite {
+                            Button(role: .destructive) {
+                                removeFavorite(row.item)
+                            } label: {
+                                Label("移除收藏", systemImage: "trash")
+                            }
+                        }
+                    }
                 }
 
                 paginationFooter(

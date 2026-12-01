@@ -19,6 +19,10 @@ struct LocalFavoritesStore: Sendable {
         let stored = StoredLocalFavorite(item: item, favoriteDate: Date())
         PicaXSQLiteStore.upsertLocalFavorite(stored, folderID: folderID)
     }
+
+    func remove(item: ComicListItem, folderID: String) {
+        PicaXSQLiteStore.deleteLocalFavorite(item: item, folderID: folderID)
+    }
 }
 
 struct StoredLocalFavorite: Codable, Sendable {

@@ -21,6 +21,9 @@ final class ReaderViewportScrollPosition<PageID: Hashable> {
     private var lastAdjustedFrame: CGRect?
     private var hasRequestedPage = false
 
+    // Avoid a Swift 6.3 Release EarlyPerfInliner crash on the synthesized deinit.
+    deinit {}
+
     var isRestoring: Bool { pendingAnchor != nil }
 
     func cancelRestoration() {

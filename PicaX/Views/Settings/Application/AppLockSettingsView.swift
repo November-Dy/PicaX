@@ -2,6 +2,7 @@
 import SwiftUI
 
 struct AppLockSettingsView: View {
+    @Environment(\.picaxAppSceneID) private var sceneID
     @ObservedObject private var lock = AppLockService.shared
     @AppStorage(AppLockService.timeoutKey) private var timeout = 0
 
@@ -9,7 +10,7 @@ struct AppLockSettingsView: View {
         Form {
             Section {
                 Toggle("应用锁", isOn: Binding(get: { lock.isEnabled }, set: { enabled in
-                    Task { await lock.setEnabled(enabled) }
+                    Task { await lock.setEnabled(enabled, sceneID: sceneID) }
                 }))
                 .disabled(lock.isAuthenticating)
                 if lock.isAuthenticating { ProgressView("正在验证身份") }

@@ -409,8 +409,8 @@ private struct ComicDetailContent: View {
         case .information:
             Section("信息") {
                 ComicInfoLine(title: "来源", value: detail.item.platformTitle)
-                if let authorText = detail.selectableAuthorText {
-                    ComicInfoLine(title: "作者", value: authorText)
+                ComicAuthorInfoLine(tags: detail.authorReferences, color: detail.item.accentColor) { tag in
+                    selectedTag = tag
                 }
                 if let pageText = detail.item.pageText {
                     ComicInfoLine(title: "页数", value: pageText)
@@ -501,41 +501,6 @@ private struct ComicUploaderInfoRow: View {
         }
         .buttonStyle(.plain)
         .disabled(uploader.tag == nil)
-    }
-}
-
-private extension ComicDetailInfo {
-    var selectableAuthorText: String? {
-        let authorTitles = tagGroups
-            .first { group in
-                let title = group.title.lowercased()
-                return title.contains("作者") || title.contains("artist")
-            }?
-            .tags
-            .map(\.title) ?? []
-        let uniqueAuthors = uniqueNonEmpty(authorTitles)
-        if !uniqueAuthors.isEmpty {
-            return uniqueAuthors.joined(separator: "、")
-        }
-
-        switch item.platform {
-        case .picacg, .jmComic, .nhentai, .hitomi:
-            let subtitle = item.subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
-            return subtitle.isEmpty ? nil : subtitle
-        case .eHentai, .htManga, .local:
-            return nil
-        }
-    }
-
-    private func uniqueNonEmpty(_ values: [String]) -> [String] {
-        var seen = Set<String>()
-        var result = [String]()
-        for value in values {
-            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
-            result.append(trimmed)
-        }
-        return result
     }
 }
 
@@ -923,6 +888,25 @@ struct ComicChapterRow: View {
             Spacer()
         }
         .padding(.vertical, 4)
+    }
+}
+
+struct ComicAuthorInfoLine: View {
+    let tags: [ComicTagReference]
+    let color: Color
+    let onSelect: (ComicTagReference) -> Void
+
+    var body: some View {
+        if !tags.isEmpty {
+            HStack(alignment: .top, spacing: 12) {
+                Text("作者")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 42, alignment: .leading)
+                FlowTagLinks(tags: tags, color: color, onSelect: onSelect)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
     }
 }
 

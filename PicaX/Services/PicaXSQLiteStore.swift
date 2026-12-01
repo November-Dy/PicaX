@@ -422,6 +422,18 @@ enum PicaXSQLiteStore {
         }
     }
 
+    static func deleteLocalFavorite(item: ComicListItem, folderID: String, notify: Bool = true) {
+        perform("delete local favorite") {
+            try db.execute(
+                "DELETE FROM local_favorites WHERE folder_id = ? AND id = ?",
+                bindings: [.text(folderID), .text("\(item.platform.id)-\(item.id)")]
+            )
+        }
+        if notify {
+            NotificationCenter.default.post(name: .picaxLocalFavoritesDidChange, object: nil)
+        }
+    }
+
     static func loadFollowUpdateRecords() -> [FollowUpdateRecord] {
         loadValues("SELECT value FROM follow_updates ORDER BY sort_date DESC")
     }

@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct DownloadListPage: View {
     @EnvironmentObject private var downloadService: DownloadService
+    @EnvironmentObject private var readingHistory: ReadingHistoryService
     let service: ComicContentService
 
     @State private var showsQueueSheet = false
@@ -15,7 +16,7 @@ struct DownloadListPage: View {
     @State private var searchRequest: DownloadedComicSearchRequest?
     @State private var selectedPlatform: ComicPlatform?
     @State private var completionFilter: DownloadCompletionFilter = .all
-    @State private var sortOption: DownloadSortOption = .updatedAt
+    @State private var sortOption: DownloadSortOption = .recentlyViewed
     @State private var sortDirection: DownloadSortDirection = .descending
     @State private var displayRecords: [DownloadRecord] = []
     @State private var exportingRecordID: String?
@@ -111,12 +112,15 @@ struct DownloadListPage: View {
             ReadingListReaderPage(request: request, service: service)
         }
         .picaxNavigationDestination(item: $searchRequest) { request in
-            ComicSearchPage(initialQuery: request.tag.query, platform: request.tag.platform, service: service)
+            ComicTagComicsPage(tag: request.tag, service: service)
         }
         .task {
             refreshDisplayRecords()
         }
         .onChange(of: downloadService.records) { _ in
+            refreshDisplayRecords()
+        }
+        .onChange(of: readingHistory.records) { _ in
             refreshDisplayRecords()
         }
         .onChange(of: selectedPlatform) { _ in
@@ -281,6 +285,13 @@ struct DownloadListPage: View {
 
     private func isOrdered(_ lhs: DownloadRecord, before rhs: DownloadRecord) -> Bool {
         switch sortOption {
+        case .recentlyViewed:
+            let lhsViewedAt = readingHistory.record(for: lhs.item)?.viewedAt ?? .distantPast
+            let rhsViewedAt = readingHistory.record(for: rhs.item)?.viewedAt ?? .distantPast
+            if lhsViewedAt == rhsViewedAt {
+                return lhs.updatedAt < rhs.updatedAt
+            }
+            return lhsViewedAt < rhsViewedAt
         case .updatedAt:
             if lhs.updatedAt == rhs.updatedAt {
                 return lhs.item.title.localizedStandardCompare(rhs.item.title) == .orderedAscending
@@ -546,7 +557,7 @@ private struct DownloadAdvancedFilterSheet: View {
     private func reset() {
         selectedPlatform = nil
         completionFilter = .all
-        sortOption = .updatedAt
+        sortOption = .recentlyViewed
         sortDirection = .descending
     }
 }
@@ -639,6 +650,7 @@ private enum DownloadCompletionFilter: String, CaseIterable, Identifiable {
 }
 
 private enum DownloadSortOption: String, CaseIterable, Identifiable {
+    case recentlyViewed
     case updatedAt
     case title
     case size
@@ -648,6 +660,8 @@ private enum DownloadSortOption: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .recentlyViewed:
+            "最近看过"
         case .updatedAt:
             "最近更新"
         case .title:

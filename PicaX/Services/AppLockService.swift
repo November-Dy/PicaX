@@ -11,12 +11,11 @@ final class AppLockService: ObservableObject {
 
     @Published private(set) var isEnabled: Bool
     @Published private(set) var isLocked: Bool
-    @Published private(set) var isObscured = false
     @Published private(set) var isAuthenticating = false
     @Published private(set) var errorMessage: String?
-    private var backgroundDate: Date?
-    private var phase: ScenePhase = .inactive
+    private var backgroundDates: [UUID: Date] = [:]
     private var context: LAContext?
+    private var authenticationSceneID: UUID?
 
     private init() {
         let enabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
@@ -24,45 +23,51 @@ final class AppLockService: ObservableObject {
         isLocked = enabled
     }
 
-    var shieldsContent: Bool { isEnabled && (isLocked || isObscured) }
-
-    func scenePhaseChanged(_ phase: ScenePhase) {
-        self.phase = phase
-        guard isEnabled else { return }
+    func scenePhaseChanged(_ phase: ScenePhase, sceneID: UUID) {
         switch phase {
         case .inactive:
-            isObscured = true
+            break
         case .background:
-            isObscured = true
-            if backgroundDate == nil { backgroundDate = Date() }
-            context?.invalidate()
+            if authenticationSceneID == sceneID {
+                context?.invalidate()
+            }
+            guard isEnabled else { return }
+            if backgroundDates[sceneID] == nil { backgroundDates[sceneID] = Date() }
         case .active:
-            if let backgroundDate {
+            if isEnabled, let backgroundDate = backgroundDates[sceneID] {
                 let timeout = max(UserDefaults.standard.double(forKey: Self.timeoutKey), 0)
                 if Date().timeIntervalSince(backgroundDate) >= timeout { isLocked = true }
             }
-            backgroundDate = nil
-            isObscured = false
+            backgroundDates[sceneID] = nil
             // Cancellation leaves the unlock button available without prompting in a loop.
         @unknown default: break
         }
     }
 
-    func unlock() async {
-        guard isLocked, phase == .active else { return }
-        if await authenticate(reason: "解锁 PicaX 以查看内容"), phase != .background {
+    func removeScene(_ sceneID: UUID) {
+        if authenticationSceneID == sceneID {
+            context?.invalidate()
+        }
+        backgroundDates[sceneID] = nil
+    }
+
+    func unlock(sceneID: UUID) async {
+        guard isLocked else { return }
+        if await authenticate(reason: "解锁 PicaX 以查看内容", sceneID: sceneID) {
             isLocked = false
         }
     }
 
-    func setEnabled(_ enabled: Bool) async {
+    func setEnabled(_ enabled: Bool, sceneID: UUID) async {
         guard enabled != isEnabled else { return }
-        guard await authenticate(reason: enabled ? "验证身份以启用 PicaX 应用锁" : "验证身份以关闭 PicaX 应用锁") else { return }
+        guard await authenticate(
+            reason: enabled ? "验证身份以启用 PicaX 应用锁" : "验证身份以关闭 PicaX 应用锁",
+            sceneID: sceneID
+        ) else { return }
         UserDefaults.standard.set(enabled, forKey: Self.enabledKey)
         isEnabled = enabled
         isLocked = false
-        isObscured = false
-        backgroundDate = nil
+        backgroundDates.removeAll()
     }
 
     func lockNow() {
@@ -71,7 +76,7 @@ final class AppLockService: ObservableObject {
         errorMessage = nil
     }
 
-    private func authenticate(reason: String) async -> Bool {
+    private func authenticate(reason: String, sceneID: UUID) async -> Bool {
         guard !isAuthenticating else { return false }
         errorMessage = nil
         let context = LAContext()
@@ -81,8 +86,13 @@ final class AppLockService: ObservableObject {
             return false
         }
         self.context = context
+        authenticationSceneID = sceneID
         isAuthenticating = true
-        defer { isAuthenticating = false; self.context = nil }
+        defer {
+            isAuthenticating = false
+            authenticationSceneID = nil
+            self.context = nil
+        }
         do {
             return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
         } catch {

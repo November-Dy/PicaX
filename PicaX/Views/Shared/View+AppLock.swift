@@ -14,10 +14,37 @@ extension View {
 #if os(iOS)
 import UIKit
 
+private struct PicaxAppSceneIDEnvironmentKey: EnvironmentKey {
+    static let defaultValue = UUID()
+}
+
+extension EnvironmentValues {
+    var picaxAppSceneID: UUID {
+        get { self[PicaxAppSceneIDEnvironmentKey.self] }
+        set { self[PicaxAppSceneIDEnvironmentKey.self] = newValue }
+    }
+}
+
 private struct AppLockProtectionModifier: ViewModifier {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var lock = AppLockService.shared
+    @State private var sceneID = UUID()
+
     func body(content: Content) -> some View {
-        content.background(AppLockWindowBridge(lock: lock, isPresented: lock.shieldsContent))
+        let isObscured = scenePhase != .active
+        let isPresented = isObscured || (lock.isEnabled && lock.isLocked)
+        content
+            .environment(\.picaxAppSceneID, sceneID)
+            .blur(radius: isObscured ? 32 : 0)
+            .background(AppLockWindowBridge(
+                lock: lock,
+                isPresented: isPresented,
+                isObscured: isObscured,
+                sceneID: sceneID
+            ))
+            .onAppear { lock.scenePhaseChanged(scenePhase, sceneID: sceneID) }
+            .onChange(of: scenePhase) { lock.scenePhaseChanged($0, sceneID: sceneID) }
+            .onDisappear { lock.removeScene(sceneID) }
     }
 }
 
@@ -25,8 +52,12 @@ private struct AppLockProtectionModifier: ViewModifier {
 private struct AppLockWindowBridge: UIViewRepresentable {
     let lock: AppLockService
     let isPresented: Bool
-    func makeUIView(context: Context) -> AnchorView { AnchorView(lock: lock) }
-    func updateUIView(_ view: AnchorView, context: Context) { view.setPresented(isPresented) }
+    let isObscured: Bool
+    let sceneID: UUID
+    func makeUIView(context: Context) -> AnchorView { AnchorView(lock: lock, isObscured: isObscured, sceneID: sceneID) }
+    func updateUIView(_ view: AnchorView, context: Context) {
+        view.setPresented(isPresented, isObscured: isObscured)
+    }
     static func dismantleUIView(_ view: AnchorView, coordinator: Void) { view.tearDown() }
 
     final class AnchorView: UIView {
@@ -34,9 +65,13 @@ private struct AppLockWindowBridge: UIViewRepresentable {
         private var shield: UIWindow?
         private weak var previousKeyWindow: UIWindow?
         private var isPresented = false
+        private var isObscured: Bool
+        private let sceneID: UUID
 
-        init(lock: AppLockService) {
+        init(lock: AppLockService, isObscured: Bool, sceneID: UUID) {
             self.lock = lock
+            self.isObscured = isObscured
+            self.sceneID = sceneID
             super.init(frame: .zero)
             isUserInteractionEnabled = false
         }
@@ -48,8 +83,9 @@ private struct AppLockWindowBridge: UIViewRepresentable {
             updateShield()
         }
 
-        func setPresented(_ presented: Bool) {
-            isPresented = presented
+        func setPresented(_ presented: Bool, isObscured: Bool) {
+            self.isPresented = presented
+            self.isObscured = isObscured
             updateShield()
         }
 
@@ -67,9 +103,15 @@ private struct AppLockWindowBridge: UIViewRepresentable {
             if isPresented, shield == nil {
                 let shield = UIWindow(windowScene: scene)
                 shield.windowLevel = .alert + 1
-                shield.rootViewController = UIHostingController(rootView: AppLockScreen(lock: lock))
-                shield.backgroundColor = .systemBackground
+                let controller = UIHostingController(rootView: AppLockShieldContent(lock: lock, isObscured: isObscured, sceneID: sceneID))
+                controller.view.backgroundColor = .clear
+                shield.rootViewController = controller
+                shield.backgroundColor = .clear
+                shield.isOpaque = false
                 self.shield = shield
+            }
+            if let controller = shield?.rootViewController as? UIHostingController<AppLockShieldContent> {
+                controller.rootView = AppLockShieldContent(lock: lock, isObscured: isObscured, sceneID: sceneID)
             }
             if isPresented, shield?.isHidden == true {
                 previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
@@ -83,20 +125,44 @@ private struct AppLockWindowBridge: UIViewRepresentable {
     }
 }
 
+private struct AppLockShieldContent: View {
+    @ObservedObject var lock: AppLockService
+    let isObscured: Bool
+    let sceneID: UUID
+
+    var body: some View {
+        if isObscured {
+            AppBackgroundPrivacyShield()
+        } else {
+            AppLockScreen(lock: lock, sceneID: sceneID)
+        }
+    }
+}
+
+private struct AppBackgroundPrivacyShield: View {
+    var body: some View {
+        Rectangle()
+            .fill(.thickMaterial)
+            .overlay(Color(uiColor: .systemBackground).opacity(0.35))
+            .ignoresSafeArea()
+            .privacySensitive()
+            .accessibilityLabel("隐私保护")
+    }
+}
+
 private struct AppLockScreen: View {
     @ObservedObject var lock: AppLockService
+    let sceneID: UUID
     var body: some View {
         VStack(spacing: 20) {
             Image(systemName: "lock.fill").font(.largeTitle).accessibilityHidden(true)
             Text("PicaX 已锁定").font(.title2.bold())
-            if !lock.isObscured {
-                if lock.isAuthenticating {
-                    ProgressView("正在验证身份")
-                } else {
-                    Button("解锁") { Task { await lock.unlock() } }.buttonStyle(.borderedProminent)
-                }
-                if let message = lock.errorMessage { Text(message).font(.footnote).foregroundStyle(.secondary) }
+            if lock.isAuthenticating {
+                ProgressView("正在验证身份")
+            } else {
+                Button("解锁") { Task { await lock.unlock(sceneID: sceneID) } }.buttonStyle(.borderedProminent)
             }
+            if let message = lock.errorMessage { Text(message).font(.footnote).foregroundStyle(.secondary) }
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
