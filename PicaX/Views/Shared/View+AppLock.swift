@@ -90,11 +90,20 @@ private struct AppLockWindowBridge: UIViewRepresentable {
         }
 
         func tearDown() {
-            if shield?.isKeyWindow == true { previousKeyWindow?.makeKey() }
+            restoreApplicationWindow()
             shield?.isHidden = true
             previousKeyWindow = nil
             shield?.rootViewController = nil
             shield = nil
+        }
+
+        private func restoreApplicationWindow() {
+            guard shield?.isKeyWindow == true else { return }
+            let scene = shield?.windowScene
+            let target = previousKeyWindow ?? window ?? scene?.windows.first {
+                $0 !== shield && !$0.isHidden
+            }
+            target?.makeKeyAndVisible()
         }
 
         private func updateShield() {
@@ -113,11 +122,18 @@ private struct AppLockWindowBridge: UIViewRepresentable {
             if let controller = shield?.rootViewController as? UIHostingController<AppLockShieldContent> {
                 controller.rootView = AppLockShieldContent(lock: lock, isObscured: isObscured, sceneID: sceneID)
             }
-            if isPresented, shield?.isHidden == true {
-                previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
-                shield?.makeKeyAndVisible()
-            } else if !isPresented {
-                if shield?.isKeyWindow == true { previousKeyWindow?.makeKey() }
+            if isPresented {
+                if isObscured {
+                    // Passive privacy overlays must not steal the application's key window.
+                    shield?.isHidden = false
+                } else if shield?.isKeyWindow != true {
+                    previousKeyWindow = window ?? scene.windows.first {
+                        $0.isKeyWindow && $0 !== shield
+                    }
+                    shield?.makeKeyAndVisible()
+                }
+            } else {
+                restoreApplicationWindow()
                 shield?.isHidden = true
                 previousKeyWindow = nil
             }

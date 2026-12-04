@@ -27,6 +27,7 @@ struct HomeDownloadsCard: View {
     let openReader: (DownloadedComicReaderRequest) -> Void
     let openSearch: (DownloadedComicSearchRequest) -> Void
     @State private var selectedRecord: DownloadRecord?
+    @State private var pendingSearchRequest: DownloadedComicSearchRequest?
 
     var body: some View {
         Group {
@@ -59,16 +60,22 @@ struct HomeDownloadsCard: View {
                 }
             }
         }
-        .sheet(item: $selectedRecord) { record in
+        .sheet(item: $selectedRecord, onDismiss: openPendingSearch) { record in
             DownloadedComicInfoSheet(record: record, service: service) { request in
                 selectedRecord = nil
                 openReader(request)
             } openSearch: { request in
+                pendingSearchRequest = request
                 selectedRecord = nil
-                openSearch(request)
             }
                 .picaxPresentationDetents([.medium, .large])
         }
+    }
+
+    private func openPendingSearch() {
+        guard let pendingSearchRequest else { return }
+        openSearch(pendingSearchRequest)
+        self.pendingSearchRequest = nil
     }
 }
 

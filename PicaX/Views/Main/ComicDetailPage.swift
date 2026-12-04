@@ -935,7 +935,6 @@ struct FlowTagLinks: View {
     let color: Color
     let onSelect: (ComicTagReference) -> Void
     @State private var blockingFeedback: BlockingKeywordFeedback?
-    @State private var selectedBlockingTag: ComicTagReference?
 
     var body: some View {
         Group {
@@ -948,22 +947,11 @@ struct FlowTagLinks: View {
                         FlowTagLinkButton(tag: tag, color: color) {
                             onSelect(tag)
                         } onBlock: {
-                            selectedBlockingTag = tag
+                            blockingFeedback = blockingKeywords.add(tag: tag)
                         }
                     }
                 }
             }
-        }
-        .confirmationDialog("标签操作", isPresented: blockingDialogBinding, titleVisibility: .visible) {
-            if let selectedBlockingTag {
-                Button("添加屏蔽词") {
-                    blockingFeedback = blockingKeywords.add(tag: selectedBlockingTag)
-                    self.selectedBlockingTag = nil
-                }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text(selectedBlockingTag?.displayTitle ?? "")
         }
         .alert(item: $blockingFeedback) { feedback in
             Alert(
@@ -971,16 +959,6 @@ struct FlowTagLinks: View {
                 message: Text(feedback.message),
                 dismissButton: .default(Text("好"))
             )
-        }
-    }
-
-    private var blockingDialogBinding: Binding<Bool> {
-        Binding {
-            selectedBlockingTag != nil
-        } set: { isPresented in
-            if !isPresented {
-                selectedBlockingTag = nil
-            }
         }
     }
 }
@@ -992,36 +970,31 @@ private struct FlowTagLinkButton: View {
     let onBlock: () -> Void
 
     var body: some View {
-        ComicTagContentLabel(
-            tag.title,
-            color: color,
-            font: .caption.weight(.medium),
-            imageSize: 18
-        )
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(color.opacity(0.12), in: Capsule())
-            .contentShape(Capsule())
-            .gesture(
-                ExclusiveGesture(LongPressGesture(minimumDuration: 0.45), TapGesture())
-                    .onEnded { value in
-                        switch value {
-                        case .first:
-                            onBlock()
-                        case .second:
-                            onSelect()
-                        }
-                    }
+        Button(action: onSelect) {
+            ComicTagContentLabel(
+                tag.title,
+                color: color,
+                font: .caption.weight(.medium),
+                imageSize: 18
             )
-            .accessibilityLabel(tag.displayTitle)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction {
-                onSelect()
-            }
-            .accessibilityAction(named: "添加屏蔽词") {
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(color.opacity(0.12), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
                 onBlock()
+            } label: {
+                Label("添加屏蔽词", systemImage: "eye.slash")
             }
+        }
+        .accessibilityLabel(tag.displayTitle)
+        .accessibilityAction(named: "添加屏蔽词") {
+            onBlock()
+        }
     }
 }
 

@@ -14,6 +14,7 @@ struct DownloadListPage: View {
     @State private var readerRequest: DownloadedComicReaderRequest?
     @State private var readingListRequest: ReadingListRequest?
     @State private var searchRequest: DownloadedComicSearchRequest?
+    @State private var pendingSearchRequest: DownloadedComicSearchRequest?
     @State private var selectedPlatform: ComicPlatform?
     @State private var completionFilter: DownloadCompletionFilter = .all
     @State private var sortOption: DownloadSortOption = .recentlyViewed
@@ -95,13 +96,13 @@ struct DownloadListPage: View {
                 dismissButton: .default(Text("好"))
             )
         }
-        .sheet(item: $selectedRecord) { record in
+        .sheet(item: $selectedRecord, onDismiss: openPendingSearch) { record in
             DownloadedComicInfoSheet(record: record, service: service) { request in
                 selectedRecord = nil
                 readerRequest = request
             } openSearch: { request in
+                pendingSearchRequest = request
                 selectedRecord = nil
-                searchRequest = request
             }
                 .picaxPresentationDetents([.medium, .large])
         }
@@ -141,6 +142,12 @@ struct DownloadListPage: View {
         if case .failure(let error) = result {
             exportFeedback = DownloadArchiveExportFeedback(title: "导出失败", message: error.localizedDescription)
         }
+    }
+
+    private func openPendingSearch() {
+        guard let pendingSearchRequest else { return }
+        searchRequest = pendingSearchRequest
+        self.pendingSearchRequest = nil
     }
 
     private var downloadList: some View {

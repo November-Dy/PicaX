@@ -90,7 +90,6 @@ struct DownloadedComicInfoSheet: View {
                     },
                     openSearch: { tag in
                         openSearch(DownloadedComicSearchRequest(tag: tag))
-                        dismiss()
                     }
                 )
             }
