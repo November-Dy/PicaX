@@ -32,49 +32,103 @@ private struct AppLockProtectionModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let isObscured = scenePhase != .active
-        let isPresented = isObscured || (lock.isEnabled && lock.isLocked)
+        let presentsLock = !isObscured && lock.isEnabled && lock.isLocked
         content
             .environment(\.picaxAppSceneID, sceneID)
-            .blur(radius: isObscured ? 32 : 0)
-            .background(AppLockWindowBridge(
-                lock: lock,
-                isPresented: isPresented,
-                isObscured: isObscured,
-                sceneID: sceneID
-            ))
+            .background(AppBackgroundPrivacyBridge(isPresented: isObscured))
+            .background(AppLockWindowBridge(lock: lock, isPresented: presentsLock, sceneID: sceneID))
             .onAppear { lock.scenePhaseChanged(scenePhase, sceneID: sceneID) }
             .onChange(of: scenePhase) { lock.scenePhaseChanged($0, sceneID: sceneID) }
             .onDisappear { lock.removeScene(sceneID) }
     }
 }
 
-/// A scene-owned window covers navigation and modal presentations without destroying either.
+/// Adds visual effects to existing app windows without changing their frame, safe area, or key status.
+private struct AppBackgroundPrivacyBridge: UIViewRepresentable {
+    let isPresented: Bool
+
+    func makeUIView(context: Context) -> AnchorView { AnchorView() }
+    func updateUIView(_ view: AnchorView, context: Context) { view.setPresented(isPresented) }
+    static func dismantleUIView(_ view: AnchorView, coordinator: Void) { view.tearDown() }
+
+    final class AnchorView: UIView {
+        private var isPresented = false
+        private var blurViews: [ObjectIdentifier: UIVisualEffectView] = [:]
+
+        init() {
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            updatePrivacyViews()
+        }
+
+        func setPresented(_ presented: Bool) {
+            isPresented = presented
+            updatePrivacyViews()
+        }
+
+        func tearDown() {
+            removePrivacyViews()
+        }
+
+        private func updatePrivacyViews() {
+            guard isPresented, let scene = window?.windowScene else {
+                removePrivacyViews()
+                return
+            }
+            for appWindow in scene.windows where appWindow.windowLevel == .normal {
+                let id = ObjectIdentifier(appWindow)
+                guard blurViews[id] == nil else { continue }
+                let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
+                blurView.frame = appWindow.bounds
+                blurView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                blurView.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.35)
+                blurView.accessibilityLabel = "隐私保护"
+                blurView.accessibilityViewIsModal = true
+                appWindow.addSubview(blurView)
+                blurViews[id] = blurView
+            }
+        }
+
+        private func removePrivacyViews() {
+            for blurView in blurViews.values {
+                blurView.removeFromSuperview()
+            }
+            blurViews.removeAll()
+        }
+    }
+}
+
+/// A scene-owned window covers navigation and modal presentations while the lock screen is active.
 private struct AppLockWindowBridge: UIViewRepresentable {
     let lock: AppLockService
     let isPresented: Bool
-    let isObscured: Bool
     let sceneID: UUID
-    func makeUIView(context: Context) -> AnchorView { AnchorView(lock: lock, isObscured: isObscured, sceneID: sceneID) }
-    func updateUIView(_ view: AnchorView, context: Context) {
-        view.setPresented(isPresented, isObscured: isObscured)
-    }
+
+    func makeUIView(context: Context) -> AnchorView { AnchorView(lock: lock, sceneID: sceneID) }
+    func updateUIView(_ view: AnchorView, context: Context) { view.setPresented(isPresented) }
     static func dismantleUIView(_ view: AnchorView, coordinator: Void) { view.tearDown() }
 
     final class AnchorView: UIView {
         private let lock: AppLockService
+        private let sceneID: UUID
         private var shield: UIWindow?
         private weak var previousKeyWindow: UIWindow?
         private var isPresented = false
-        private var isObscured: Bool
-        private let sceneID: UUID
 
-        init(lock: AppLockService, isObscured: Bool, sceneID: UUID) {
+        init(lock: AppLockService, sceneID: UUID) {
             self.lock = lock
-            self.isObscured = isObscured
             self.sceneID = sceneID
             super.init(frame: .zero)
             isUserInteractionEnabled = false
         }
+
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -83,9 +137,8 @@ private struct AppLockWindowBridge: UIViewRepresentable {
             updateShield()
         }
 
-        func setPresented(_ presented: Bool, isObscured: Bool) {
-            self.isPresented = presented
-            self.isObscured = isObscured
+        func setPresented(_ presented: Bool) {
+            isPresented = presented
             updateShield()
         }
 
@@ -112,25 +165,18 @@ private struct AppLockWindowBridge: UIViewRepresentable {
             if isPresented, shield == nil {
                 let shield = UIWindow(windowScene: scene)
                 shield.windowLevel = .alert + 1
-                let controller = UIHostingController(rootView: AppLockShieldContent(lock: lock, isObscured: isObscured, sceneID: sceneID))
-                controller.view.backgroundColor = .clear
-                shield.rootViewController = controller
-                shield.backgroundColor = .clear
-                shield.isOpaque = false
+                shield.rootViewController = UIHostingController(rootView: AppLockScreen(lock: lock, sceneID: sceneID))
+                shield.backgroundColor = .systemBackground
                 self.shield = shield
             }
-            if let controller = shield?.rootViewController as? UIHostingController<AppLockShieldContent> {
-                controller.rootView = AppLockShieldContent(lock: lock, isObscured: isObscured, sceneID: sceneID)
-            }
             if isPresented {
-                if isObscured {
-                    // Passive privacy overlays must not steal the application's key window.
-                    shield?.isHidden = false
-                } else if shield?.isKeyWindow != true {
+                if shield?.isKeyWindow != true {
                     previousKeyWindow = window ?? scene.windows.first {
                         $0.isKeyWindow && $0 !== shield
                     }
                     shield?.makeKeyAndVisible()
+                } else {
+                    shield?.isHidden = false
                 }
             } else {
                 restoreApplicationWindow()
@@ -141,34 +187,10 @@ private struct AppLockWindowBridge: UIViewRepresentable {
     }
 }
 
-private struct AppLockShieldContent: View {
-    @ObservedObject var lock: AppLockService
-    let isObscured: Bool
-    let sceneID: UUID
-
-    var body: some View {
-        if isObscured {
-            AppBackgroundPrivacyShield()
-        } else {
-            AppLockScreen(lock: lock, sceneID: sceneID)
-        }
-    }
-}
-
-private struct AppBackgroundPrivacyShield: View {
-    var body: some View {
-        Rectangle()
-            .fill(.thickMaterial)
-            .overlay(Color(uiColor: .systemBackground).opacity(0.35))
-            .ignoresSafeArea()
-            .privacySensitive()
-            .accessibilityLabel("隐私保护")
-    }
-}
-
 private struct AppLockScreen: View {
     @ObservedObject var lock: AppLockService
     let sceneID: UUID
+
     var body: some View {
         VStack(spacing: 20) {
             Image(systemName: "lock.fill").font(.largeTitle).accessibilityHidden(true)
