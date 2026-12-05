@@ -186,7 +186,7 @@ private struct ReaderWindowBottomInsetBridge: UIViewRepresentable {
             let value = window?.safeAreaInsets.bottom ?? 0
             guard abs(bottomInset.wrappedValue - value) > 0.5 else { return }
             DispatchQueue.main.async {
-                bottomInset.wrappedValue = value
+                self.bottomInset.wrappedValue = value
             }
         }
     }
