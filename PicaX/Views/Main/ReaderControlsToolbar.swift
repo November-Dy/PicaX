@@ -18,85 +18,115 @@ struct ReaderControlsToolbar: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        // Toolbar visibility priorities require the SDK bundled with Xcode 27.
-        #if os(iOS) && compiler(>=6.4)
-        if #available(iOS 27.0, *) {
-            content.toolbar {
-                readingControls
-                chapterControls.visibilityPriority(.high)
-            }
-        } else {
-            content.toolbar {
-                readingControls
-                chapterControls
-            }
-        }
-        #else
+        #if os(macOS)
         content.toolbar {
             readingControls
             chapterControls
+        }
+        #else
+        content.safeAreaInset(edge: .bottom, spacing: 0) {
+            if isVisible {
+                bottomControls
+            }
         }
         #endif
     }
 
     private var readingControls: some ToolbarContent {
-        ToolbarItemGroup(placement: controlsPlacement) {
+        ToolbarItemGroup(placement: .automatic) {
             if isVisible {
-                Button(action: onToggleAutoPaging) {
-                    Label(
-                        isAutoPaging ? "停止自动翻页" : "自动翻页",
-                        systemImage: isAutoPaging ? "timer.circle.fill" : "timer"
-                    )
-                }
-
-                Button(action: onShowChapters) {
-                    Label("章节", systemImage: "list.bullet")
-                }
-
-                if showsReadingList {
-                    Button(action: onShowReadingList) {
-                        Label("阅读列表", systemImage: "list.bullet.rectangle")
-                    }
-                }
+                readingButtons
             }
         }
     }
 
     private var chapterControls: some ToolbarContent {
-        ToolbarItemGroup(placement: controlsPlacement) {
+        ToolbarItemGroup(placement: .automatic) {
             if isVisible {
-                if showsReadingList {
-                    Button(action: onMovePreviousBook) {
-                        Label("上一本", systemImage: "backward.end")
-                    }
-                    .disabled(!canMovePreviousBook)
-                }
-
-                Button(action: onLoadPreviousChapter) {
-                    Label("上一章", systemImage: "chevron.up")
-                }
-                .disabled(!canLoadPreviousChapter)
-
-                Button(action: onLoadNextChapter) {
-                    Label("下一章", systemImage: "chevron.down")
-                }
-                .disabled(!canLoadNextChapter)
-
-                if showsReadingList {
-                    Button(action: onMoveNextBook) {
-                        Label("下一本", systemImage: "forward.end")
-                    }
-                    .disabled(!canMoveNextBook)
-                }
+                chapterButtons
             }
         }
     }
 
-    private var controlsPlacement: ToolbarItemPlacement {
-        #if os(macOS)
-        .automatic
-        #else
-        .bottomBar
-        #endif
+    @ViewBuilder
+    private var readingButtons: some View {
+        Button(action: onToggleAutoPaging) {
+            Label(
+                isAutoPaging ? "停止自动翻页" : "自动翻页",
+                systemImage: isAutoPaging ? "timer.circle.fill" : "timer"
+            )
+        }
+
+        Button(action: onShowChapters) {
+            Label("章节", systemImage: "list.bullet")
+        }
+
+        if showsReadingList {
+            Button(action: onShowReadingList) {
+                Label("阅读列表", systemImage: "list.bullet.rectangle")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var chapterButtons: some View {
+        if showsReadingList {
+            Button(action: onMovePreviousBook) {
+                Label("上一本", systemImage: "backward.end")
+            }
+            .disabled(!canMovePreviousBook)
+        }
+
+        Button(action: onLoadPreviousChapter) {
+            Label("上一章", systemImage: "chevron.up")
+        }
+        .disabled(!canLoadPreviousChapter)
+
+        Button(action: onLoadNextChapter) {
+            Label("下一章", systemImage: "chevron.down")
+        }
+        .disabled(!canLoadNextChapter)
+
+        if showsReadingList {
+            Button(action: onMoveNextBook) {
+                Label("下一本", systemImage: "forward.end")
+            }
+            .disabled(!canMoveNextBook)
+        }
+    }
+
+    private var bottomControls: some View {
+        HStack(spacing: 8) {
+            readingButtons
+            Spacer(minLength: 0)
+            chapterButtons
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(ReaderBottomControlButtonStyle())
+        .font(.title3)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .background {
+            Color.black.opacity(0.78)
+                .ignoresSafeArea(edges: .bottom)
+                .overlay(alignment: .top) {
+                    Rectangle()
+                        .fill(.white.opacity(0.14))
+                        .frame(height: 0.5)
+                }
+        }
+    }
+}
+
+private struct ReaderBottomControlButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(minWidth: 32, minHeight: 38)
+            .contentShape(Rectangle())
+            .opacity(isEnabled ? (configuration.isPressed ? 0.55 : 1) : 0.35)
     }
 }

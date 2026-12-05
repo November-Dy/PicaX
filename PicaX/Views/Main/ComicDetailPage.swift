@@ -986,15 +986,33 @@ private struct FlowTagLinkButton: View {
         .buttonStyle(.plain)
         .contextMenu {
             Button {
+                copyTagString()
+            } label: {
+                Label("复制标签", systemImage: "doc.on.doc")
+            }
+            Button {
                 onBlock()
             } label: {
                 Label("添加屏蔽词", systemImage: "eye.slash")
             }
         }
         .accessibilityLabel(tag.displayTitle)
+        .accessibilityAction(named: "复制标签") {
+            copyTagString()
+        }
         .accessibilityAction(named: "添加屏蔽词") {
             onBlock()
         }
+    }
+
+    private func copyTagString() {
+        let value = tag.query.isEmpty ? tag.displayTitle : tag.query
+        #if os(iOS)
+        UIPasteboard.general.string = value
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        #endif
     }
 }
 
