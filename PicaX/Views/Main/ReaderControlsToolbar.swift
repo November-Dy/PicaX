@@ -7,6 +7,7 @@ struct ReaderControlsToolbar: ViewModifier {
     let isVisible: Bool
     let isAutoPaging: Bool
     let showsReadingList: Bool
+    let allowsVerticalToolbar: Bool
     let canMovePreviousBook: Bool
     let canLoadPreviousChapter: Bool
     let canLoadNextChapter: Bool
@@ -22,10 +23,33 @@ struct ReaderControlsToolbar: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        #if os(iOS)
+        #if os(iOS) && compiler(>=6.4)
+        if #available(iOS 27.0, *), allowsVerticalToolbar {
+            content
+                .toolbar {
+                    readingControls
+                    chapterControls.visibilityPriority(.high)
+                }
+                .picaxToolbarVerticalCompressionBehavior(.prefersToolbarItems)
+                .picaxToolbarVerticalBehavior(allowsVerticalBar: true)
+        } else {
+            bottomReaderControls(content: content)
+        }
+        #elseif os(iOS)
+        bottomReaderControls(content: content)
+        #else
+        content.toolbar {
+            readingControls
+            chapterControls
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    private func bottomReaderControls(content: Content) -> some View {
         let controlsHeight: CGFloat = 50
         let contentBottomInset = windowBottomInset + (isVisible ? controlsHeight : 0)
-        content
+        return content
             .background(ReaderWindowBottomInsetBridge(bottomInset: $windowBottomInset))
             .padding(.bottom, contentBottomInset)
             .ignoresSafeArea(edges: .bottom)
@@ -34,13 +58,8 @@ struct ReaderControlsToolbar: ViewModifier {
                     bottomControls(bottomInset: windowBottomInset)
                 }
             }
-        #else
-        content.toolbar {
-            readingControls
-            chapterControls
-        }
-        #endif
     }
+    #endif
 
     private var readingControls: some ToolbarContent {
         ToolbarItemGroup(placement: controlsPlacement) {
@@ -106,7 +125,7 @@ struct ReaderControlsToolbar: ViewModifier {
     }
 
     private var controlsPlacement: ToolbarItemPlacement {
-        #if os(macOS)
+        #if os(macOS) || os(visionOS)
         .automatic
         #else
         .bottomBar

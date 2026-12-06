@@ -32,7 +32,7 @@ struct SearchSettingsView: View {
     }
 
     var body: some View {
-        List {
+        PicaxGroupedList {
             Section {
                 Picker("默认搜索源", selection: $defaultTargetMode) {
                     ForEach(SearchDefaultTargetMode.allCases) { mode in
@@ -68,9 +68,18 @@ struct SearchSettingsView: View {
             }
 
             Section {
-                Toggle("进入搜索页自动聚焦", isOn: $focusesSearchFieldOnOpen)
+                if #available(iOS 18.0, macOS 15.0, *) {
+                    Toggle("进入搜索页自动聚焦", isOn: $focusesSearchFieldOnOpen)
+                } else {
+                    Toggle("进入搜索页自动聚焦", isOn: .constant(false))
+                        .disabled(true)
+                }
             } footer: {
-                Text("关闭后，打开搜索页不会自动弹出键盘；从标签或已下载详情进入并带有关键词时仍会自动搜索。")
+                if #available(iOS 18.0, macOS 15.0, *) {
+                    Text("关闭后，打开搜索页不会自动弹出键盘；从标签或已下载详情进入并带有关键词时仍会自动搜索。")
+                } else {
+                    Text("自动聚焦搜索框需要 iOS 18 或 macOS 15 及更高版本。")
+                }
             }
 
             Section {
@@ -163,10 +172,9 @@ struct SearchSettingsView: View {
                 .disabled(searchHistory.records.isEmpty)
             }
         }
-        .picaxInsetGroupedListStyle()
         .navigationTitle("搜索")
         .picaxHidesTabBar()
-        .onChange(of: maxSearchHistoryRecords) { _ in
+        .picaxOnChange(of: maxSearchHistoryRecords) { _, _ in
             searchHistory.trimToCurrentLimit()
         }
         .alert("清空搜索历史？", isPresented: $showsClearSearchHistoryConfirmation) {

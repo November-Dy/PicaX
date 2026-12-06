@@ -5,6 +5,7 @@ struct StorageManagementView: View {
     @EnvironmentObject private var readingHistory: ReadingHistoryService
 
     @AppStorage(ImageCacheSettingsKey.maxDiskSizeMB) private var maxDiskSizeMB = ImageCacheService.defaultMaxDiskSizeMB
+    @AppStorage(ImageCacheSettingsKey.memoryCachePreset) private var memoryCachePresetRawValue = ImageMemoryCachePreset.balanced.rawValue
     @AppStorage(DetailCacheSettingsKey.isEnabled) private var detailCacheEnabled = true
     @AppStorage(DetailCacheSettingsKey.maxDiskSizeMB) private var maxDetailCacheDiskSizeMB = ComicDetailCacheService.defaultMaxDiskSizeMB
 
@@ -28,7 +29,7 @@ struct StorageManagementView: View {
     }
 
     var body: some View {
-        List {
+        PicaxGroupedList {
             Section("总览") {
                 SettingsValueRow(
                     title: "总占用",
@@ -61,12 +62,18 @@ struct StorageManagementView: View {
                     title: "最大缓存",
                     value: $maxDiskSizeMB,
                     unit: "MB",
-                    lowerBound: 50
+                    lowerBound: 50,
+                    upperBound: 51_200
                 )
+                Picker("内存缓存策略", selection: $memoryCachePresetRawValue) {
+                    ForEach(ImageMemoryCachePreset.allCases) { preset in
+                        Text(preset.title).tag(preset.rawValue)
+                    }
+                }
             } header: {
                 Text("图片缓存")
             } footer: {
-                Text("封面、分类图和阅读图片会优先使用已缓存的数据。调整容量后会应用到之后的图片请求。")
+                Text("封面、分类图和阅读图片会优先使用已缓存的数据。\(selectedMemoryCachePreset.description)")
             }
 
             Section {
@@ -79,7 +86,8 @@ struct StorageManagementView: View {
                     title: "最大缓存",
                     value: $maxDetailCacheDiskSizeMB,
                     unit: "MB",
-                    lowerBound: 5
+                    lowerBound: 5,
+                    upperBound: 2_048
                 )
             } header: {
                 Text("详情缓存")
@@ -117,6 +125,12 @@ struct StorageManagementView: View {
             }
 
             Section("清理") {
+                Button {
+                    ImageCacheService.clearMemoryCaches()
+                } label: {
+                    Label("释放图片内存缓存", systemImage: "memorychip")
+                }
+
                 Button(role: .destructive, action: confirmImageCacheClear) {
                     Label("清空图片缓存", systemImage: "trash")
                 }
@@ -130,12 +144,32 @@ struct StorageManagementView: View {
                 }
                 .disabled(downloadService.records.isEmpty)
             }
+
+            #if os(macOS)
+            Section("访达快捷入口") {
+                Button {
+                    if let url = downloadService.downloadsRootDirectoryURL() {
+                        MacOSDesktopService.openDirectoryInFinder(url)
+                    }
+                } label: {
+                    Label("在访达中打开下载目录", systemImage: "folder")
+                }
+
+                Button {
+                    MacOSDesktopService.openDirectoryInFinder(ImageCacheService.cacheDirectoryURL)
+                } label: {
+                    Label("在访达中打开图片缓存目录", systemImage: "photo.stack")
+                }
+            }
+            #endif
         }
-        .picaxInsetGroupedListStyle()
         .navigationTitle("存储管理")
         .picaxHidesTabBar()
         .onAppear(perform: configureStorage)
         .onChange(of: maxDiskSizeMB, perform: updateImageCacheLimit)
+        .onChange(of: memoryCachePresetRawValue) { _ in
+            ImageCacheService.applyMemoryCachePreset()
+        }
         .onChange(of: detailCacheEnabled) { _ in
             refreshStorageUsageInTask()
         }
@@ -158,6 +192,10 @@ struct StorageManagementView: View {
         } message: {
             Text("此操作会删除本地下载的图片和下载完成记录，不会影响历史记录、收藏和平台账号。")
         }
+    }
+
+    private var selectedMemoryCachePreset: ImageMemoryCachePreset {
+        ImageMemoryCachePreset(rawValue: memoryCachePresetRawValue) ?? .balanced
     }
 
     private func confirmImageCacheClear() {

@@ -86,6 +86,8 @@ enum HomeSectionKind: String, CaseIterable, Identifiable {
 enum AppAppearanceSettingsKey {
     static let colorScheme = "settings.appAppearance.colorScheme"
     static let usesSmoothComicDetailTransitions = "settings.appAppearance.usesSmoothNavigationTransitions"
+    static let usesAdaptiveWideLayout = "settings.appAppearance.usesAdaptiveWideLayout"
+    static let allowsAdaptiveVerticalBars = "settings.appAppearance.allowsAdaptiveVerticalBars"
 }
 
 enum AppBehaviorSettingsKey {
@@ -93,6 +95,15 @@ enum AppBehaviorSettingsKey {
     static let checksClipboardOnlyOnLaunch = "settings.appBehavior.checksClipboardOnlyOnLaunch"
     static let checksUpdatesOnLaunch = "settings.appBehavior.checksUpdatesOnLaunch"
     static let marksImageContentAsSensitive = "settings.appBehavior.marksImageContentAsSensitive"
+    static let hapticsEnabled = "settings.appBehavior.hapticsEnabled"
+    static let defaultLaunchTab = "settings.appBehavior.defaultLaunchTab"
+}
+
+enum ExploreSettingsKey {
+    static let defaultPlatform = "settings.explore.defaultPlatform"
+    static let rememberSelectedPlatform = "settings.explore.rememberSelectedPlatform"
+    static let lastSelectedPlatform = "settings.explore.lastSelectedPlatform"
+    static let categoriesLastSelectedPlatform = "settings.categories.lastSelectedPlatform"
 }
 
 enum AppRecommendationSettingsKey {
@@ -459,6 +470,74 @@ enum BlockingKeywordSettingsKey {
 
 enum ImageCacheSettingsKey {
     static let maxDiskSizeMB = "settings.imageCache.maxDiskSizeMB"
+    nonisolated static let memoryCachePreset = "settings.imageCache.memoryCachePreset"
+}
+
+nonisolated enum ImageMemoryCachePreset: String, CaseIterable, Identifiable, Sendable {
+    case low
+    case balanced
+    case high
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .low:
+            "省内存"
+        case .balanced:
+            "均衡"
+        case .high:
+            "高速"
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .low:
+            "适合旧机型或低内存环境，减少后台被系统回收概率。"
+        case .balanced:
+            "在流畅翻页与内存占用间保持平衡（默认）。"
+        case .high:
+            "缓存更多已解码图片，长章节往返翻页更顺滑。"
+        }
+    }
+
+    var remoteCountLimit: Int {
+        switch self {
+        case .low: 80
+        case .balanced: 160
+        case .high: 260
+        }
+    }
+
+    var remoteCostLimitBytes: Int {
+        switch self {
+        case .low: 48 * 1024 * 1024
+        case .balanced: 96 * 1024 * 1024
+        case .high: 160 * 1024 * 1024
+        }
+    }
+
+    var readerCountLimit: Int {
+        switch self {
+        case .low: 10
+        case .balanced: 18
+        case .high: 30
+        }
+    }
+
+    var readerCostLimitBytes: Int {
+        switch self {
+        case .low: 64 * 1024 * 1024
+        case .balanced: 112 * 1024 * 1024
+        case .high: 192 * 1024 * 1024
+        }
+    }
+
+    static func current(defaults: UserDefaults = .standard) -> ImageMemoryCachePreset {
+        let rawValue = defaults.string(forKey: ImageCacheSettingsKey.memoryCachePreset) ?? ""
+        return ImageMemoryCachePreset(rawValue: rawValue) ?? .balanced
+    }
 }
 
 enum PlatformFeatureSettingsKey {
@@ -548,8 +627,9 @@ enum PlatformFeatureSettings {
     static func normalizedBaseURL(_ value: String, fallback: String) -> String {
         var trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            trimmed = fallback
+            trimmed = fallback.trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        guard !trimmed.isEmpty else { return "" }
         if !trimmed.lowercased().hasPrefix("http://"),
            !trimmed.lowercased().hasPrefix("https://") {
             trimmed = "https://\(trimmed)"

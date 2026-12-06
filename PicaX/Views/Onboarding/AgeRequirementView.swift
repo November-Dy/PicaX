@@ -37,6 +37,7 @@ struct AgeRequirementView: View {
             confirmationBar
         }
         .background(AppColor.systemBackground.ignoresSafeArea())
+        .picaxMacWindowMinSize(width: 640, height: 520)
         .alert("无法继续", isPresented: $showsUnderageMessage) {
             Button("知道了", role: .cancel) {}
         } message: {
@@ -44,7 +45,39 @@ struct AgeRequirementView: View {
         }
     }
 
+    @ViewBuilder
     private var confirmationBar: some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 12) {
+                Button("我未满 18 周岁") {
+                    showsUnderageMessage = true
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .accessibilityHint("未满 18 周岁无法使用本应用")
+
+                Spacer()
+
+                Button {
+                    appSettings.confirmAdultAge()
+                } label: {
+                    Text("我已满 18 周岁")
+                        .frame(minWidth: 120)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+                .accessibilityHint("确认年龄并进入应用引导")
+            }
+            .frame(maxWidth: 520)
+            .padding(.horizontal, 28)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity)
+            .background(.bar)
+        }
+        #else
         VStack(spacing: 12) {
             Button {
                 appSettings.confirmAdultAge()
@@ -90,6 +123,7 @@ struct AgeRequirementView: View {
             )
             .ignoresSafeArea()
         }
+        #endif
     }
 }
 

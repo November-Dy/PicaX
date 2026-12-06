@@ -90,6 +90,10 @@ struct DownloadedComicInfoSheet: View {
                     },
                     openSearch: { tag in
                         openSearch(DownloadedComicSearchRequest(tag: tag))
+                    },
+                    openChapter: { originalChapterIndex in
+                        let compactIndex = compactChapterIndex(for: originalChapterIndex) ?? 0
+                        openLocalReader(chapterIndex: compactIndex, pageIndex: 0)
                     }
                 )
             }
@@ -134,6 +138,7 @@ struct DownloadedComicInfoSheet: View {
                 )
             }
         }
+        .picaxMacSheetFrame(width: 540, height: 580)
     }
 
     private var localCoverURL: URL? {
@@ -337,6 +342,7 @@ private struct DownloadedComicInfoFooter: View {
     let canRead: Bool
     let read: () -> Void
     let openSearch: (ComicTagReference) -> Void
+    let openChapter: (Int) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -381,10 +387,13 @@ private struct DownloadedComicInfoFooter: View {
 
     private var detailLink: some View {
         NavigationLink {
-            DownloadedComicDetailPage(record: record, service: service) { tag in
-                openSearch(tag)
-            }
-                .picaxHidesTabBar()
+            DownloadedComicDetailPage(
+                record: record,
+                service: service,
+                openSearch: openSearch,
+                openChapter: openChapter
+            )
+            .picaxHidesTabBar()
         } label: {
             buttonLabel("查看详情")
         }

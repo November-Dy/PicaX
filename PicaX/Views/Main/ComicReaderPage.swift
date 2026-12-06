@@ -69,6 +69,15 @@ struct ComicReaderPage: View {
     @AppStorage(ReaderSettingsKey.usesSystemStatusGlassBackground) private var usesSystemStatusGlassBackground = false
     @AppStorage(ReaderSettingsKey.showsReadingListBookToast) private var showsReadingListBookToast = true
     @AppStorage(ReaderSettingsKey.readingListAutoAdvancesAtBoundary) private var readingListAutoAdvancesAtBoundary = true
+    @AppStorage(ReaderSettingsKey.backgroundTheme) private var backgroundThemeRawValue = ReaderBackgroundTheme.black.rawValue
+    @AppStorage(ReaderSettingsKey.keepsScreenAwake) private var keepsScreenAwake = false
+    @AppStorage(ReaderSettingsKey.autoHidesUIOnScroll) private var autoHidesUIOnScroll = true
+    @AppStorage(ReaderSettingsKey.showsInlineHUDScrubber) private var showsInlineHUDScrubber = true
+    @AppStorage(ReaderSettingsKey.dualPageMode) private var dualPageModeRaw = ReaderDualPageMode.automatic.rawValue
+    @AppStorage(ReaderSettingsKey.dualPageCoverSingle) private var dualPageCoverSingle = true
+    @AppStorage(ReaderSettingsKey.dualPageSpineStyle) private var dualPageSpineStyleRaw = ReaderDualPageSpineStyle.seamless.rawValue
+    @AppStorage(ReaderSettingsKey.continuousReadingWidthMode) private var continuousReadingWidthModeRaw = ReaderContinuousWidthMode.comfortable.rawValue
+    @AppStorage(ReaderSettingsKey.allowsVerticalReaderToolbar) private var allowsVerticalReaderToolbar = true
 
     private var detail: ComicDetailInfo { viewModel.detail }
     let initialChapterIndex: Int
@@ -109,8 +118,11 @@ struct ComicReaderPage: View {
     @State private var progressJumpRequest: ReaderProgressJumpRequest?
     @State private var detailRequest: ComicListDetailRequest?
     @State private var showsBurnAfterReadingConfirmation = false
+    @State private var showsQuickSettings = false
+    @State private var keepAwakeToken = UUID()
     @State private var readingDurationSessionStart: Date?
     @State private var didShowInitialToast = false
+    @State private var spreadAspectRatioRevision = 0
     @Namespace private var navigationTransitionNamespace
 
     init(
@@ -176,6 +188,9 @@ struct ComicReaderPage: View {
             .onChange(of: chapterEndPageThreshold) { _ in
                 handlePreloadThresholdChange()
             }
+            .onChange(of: keepsScreenAwake) { isAwake in
+                syncKeepScreenAwake(isAwake)
+            }
     }
 
     private var readerPresentationContent: some View {
@@ -197,6 +212,7 @@ struct ComicReaderPage: View {
                         }
                     }
                 }
+                .picaxMacSheetFrame(width: 480, height: 500)
             }
             .sheet(item: $presentedChapterSheetTab) { tab in
                 ReaderChapterPickerSheet(
@@ -212,12 +228,19 @@ struct ComicReaderPage: View {
                     requestChapterLoad(at: index)
                 }
                 .picaxPresentationDetents([.medium, .large])
+                .picaxMacSheetFrame(width: 480, height: 540)
             }
             .sheet(item: $progressSelectionContext) { context in
                 ReaderProgressSelectionDialog(context: context) { pageIndex in
                     requestProgressJump(to: pageIndex, chapterIndex: context.chapterIndex)
                 }
                 .picaxPresentationDetents([.height(280), .medium])
+                .picaxMacSheetFrame(width: 420, height: 260, minWidth: 380, minHeight: 240)
+            }
+            .sheet(isPresented: $showsQuickSettings) {
+                ReaderQuickSettingsSheet()
+                    .picaxPresentationDetents([.medium, .large])
+                    .picaxMacSheetFrame(width: 480, height: 560)
             }
             .alert("开启“阅后即焚”？", isPresented: $showsBurnAfterReadingConfirmation) {
                 Button("开启", role: .destructive) {
@@ -256,7 +279,11 @@ struct ComicReaderPage: View {
                         onToggleAutoPaging: toggleAutoPaging,
                         onToggleBurnAfterReading: toggleBurnAfterReading,
                         onOpenDetail: openDetail,
-                        onSelectProgress: selectProgressFromMenu
+                        onSelectProgress: selectProgressFromMenu,
+                        onOpenQuickSettings: {
+                            AppHaptics.lightImpact()
+                            showsQuickSettings = true
+                        }
                     )
                     .picaxComicDetailTransitionSource(
                         id: ComicDetailTransitionID(detail.item),
@@ -268,6 +295,7 @@ struct ComicReaderPage: View {
                 isVisible: showsReaderUI,
                 isAutoPaging: isAutoPaging,
                 showsReadingList: hasReadingList,
+                allowsVerticalToolbar: allowsVerticalReaderToolbar,
                 canMovePreviousBook: canMoveToPreviousBook,
                 canLoadPreviousChapter: viewModel.canLoadPreviousChapter,
                 canLoadNextChapter: viewModel.canLoadNextChapter,
@@ -282,10 +310,23 @@ struct ComicReaderPage: View {
             ))
     }
 
+    private var readerBackgroundColor: Color {
+        (ReaderBackgroundTheme(rawValue: backgroundThemeRawValue) ?? .black).color
+    }
+
+    private var showsInlineScrubber: Bool {
+        showsReaderUI
+            && showsInlineHUDScrubber
+            && viewModel.currentChapterPageCount > 1
+            && !isChapterSheetPresented
+            && !showsQuickSettings
+            && !showsPageBookmarks
+    }
+
     private var readerDecoratedContent: some View {
         readerStateContent
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.ignoresSafeArea())
+        .background(readerBackgroundColor.ignoresSafeArea())
         .picaxSensitiveImageContent(containsChapterImages)
         .navigationTitle(viewModel.navigationTitle)
         .picaxNavigationBarTitleDisplayModeInline()
@@ -301,15 +342,132 @@ struct ComicReaderPage: View {
             )
         }
         .overlay {
+            if showsInlineScrubber {
+                PicaxDuoMetricsReader { _, duoMetrics in
+                    let scrubberInsets = duoMetrics.bottomCenteredOverlayInsets(
+                        baseHorizontal: 16,
+                        baseBottom: 16
+                    )
+                    ReaderInlineScrubberBar(
+                        chapterTitle: viewModel.navigationTitle,
+                        currentPageIndex: viewModel.currentPageIndex,
+                        pageCount: viewModel.currentChapterPageCount,
+                        canLoadPreviousChapter: viewModel.canLoadPreviousChapter,
+                        canLoadNextChapter: viewModel.canLoadNextChapter,
+                        onJumpToPage: { pageIndex in
+                            requestProgressJump(to: pageIndex, chapterIndex: viewModel.currentChapterIndex)
+                        },
+                        onLoadPreviousChapter: requestPreviousChapter,
+                        onLoadNextChapter: requestNextChapter
+                    )
+                    .padding(scrubberInsets)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .overlay {
             ReaderChromeOverlayLayer(
                 configuration: chromeOverlayConfiguration,
                 onChapterEndAction: performChapterEndAction
             )
         }
+        .modifier(ReaderKeyboardShortcutsModifier(
+            isEnabled: !isChapterSheetPresented && !showsQuickSettings && !showsPageBookmarks && detailRequest == nil,
+            readingMode: readerReadingMode,
+            onToggleUI: toggleReaderUI,
+            onToggleAutoPaging: toggleAutoPaging,
+            onPreviousPage: {
+                let target = max(viewModel.currentPageIndex - 1, 0)
+                if target != viewModel.currentPageIndex {
+                    requestProgressJump(to: target, chapterIndex: viewModel.currentChapterIndex)
+                } else if viewModel.canLoadPreviousChapter {
+                    requestPreviousChapter()
+                }
+            },
+            onNextPage: {
+                let maxPage = max(viewModel.currentChapterPageCount - 1, 0)
+                let target = min(viewModel.currentPageIndex + 1, maxPage)
+                if target != viewModel.currentPageIndex {
+                    requestProgressJump(to: target, chapterIndex: viewModel.currentChapterIndex)
+                } else if viewModel.canLoadNextChapter {
+                    requestNextChapter()
+                }
+            },
+            onPreviousChapter: {
+                if viewModel.canLoadPreviousChapter {
+                    requestPreviousChapter()
+                }
+            },
+            onNextChapter: {
+                if viewModel.canLoadNextChapter {
+                    requestNextChapter()
+                }
+            }
+        ))
         .animation(.easeInOut(duration: 0.18), value: showsSystemStatus)
         .animation(readerChromeAnimation, value: showsReaderUI)
         .animation(.easeInOut(duration: 0.16), value: readerToastMessage)
         .animation(.easeInOut(duration: 0.18), value: chapterEndAction)
+        #if os(macOS)
+        .focusedSceneValue(
+            \.macOSReaderActions,
+            MacOSReaderFocusedActions(
+                title: viewModel.navigationTitle,
+                canLoadPreviousChapter: viewModel.canLoadPreviousChapter,
+                canLoadNextChapter: viewModel.canLoadNextChapter,
+                isAutoPaging: isAutoPaging,
+                isUIHidden: !showsReaderUI,
+                onPreviousPage: {
+                    let target = max(viewModel.currentPageIndex - 1, 0)
+                    if target != viewModel.currentPageIndex {
+                        requestProgressJump(to: target, chapterIndex: viewModel.currentChapterIndex)
+                    } else if viewModel.canLoadPreviousChapter {
+                        requestPreviousChapter()
+                    }
+                },
+                onNextPage: {
+                    let maxPage = max(viewModel.currentChapterPageCount - 1, 0)
+                    let target = min(viewModel.currentPageIndex + 1, maxPage)
+                    if target != viewModel.currentPageIndex {
+                        requestProgressJump(to: target, chapterIndex: viewModel.currentChapterIndex)
+                    } else if viewModel.canLoadNextChapter {
+                        requestNextChapter()
+                    }
+                },
+                onPreviousChapter: {
+                    if viewModel.canLoadPreviousChapter {
+                        requestPreviousChapter()
+                    }
+                },
+                onNextChapter: {
+                    if viewModel.canLoadNextChapter {
+                        requestNextChapter()
+                    }
+                },
+                onToggleUI: toggleReaderUI,
+                onToggleAutoPaging: toggleAutoPaging,
+                onShowChapters: showChapterPicker,
+                onShowBookmarks: { showsPageBookmarks = true },
+                onShowQuickSettings: { showsQuickSettings = true },
+                onToggleDualPage: {
+                    let current = ReaderDualPageMode(rawValue: dualPageModeRaw) ?? .automatic
+                    let next: ReaderDualPageMode = current == .off ? .always : .off
+                    dualPageModeRaw = next.rawValue
+                    showReaderToast(next == .off ? "已切换为单页阅读" : "已切换为双页跨页")
+                },
+                onZoomIn: {
+                    NotificationCenter.default.post(name: .picaxMacOSReaderZoomIn, object: nil)
+                },
+                onZoomOut: {
+                    NotificationCenter.default.post(name: .picaxMacOSReaderZoomOut, object: nil)
+                },
+                onResetZoom: {
+                    NotificationCenter.default.post(name: .picaxMacOSReaderResetZoom, object: nil)
+                }
+            )
+        )
+        #endif
     }
 
     @ViewBuilder
@@ -340,6 +498,7 @@ struct ComicReaderPage: View {
     }
 
     private func startReader() async {
+        syncKeepScreenAwake(keepsScreenAwake)
         if recordsReadingHistory {
             followUpdates.markAsRead(item: detail.item)
         }
@@ -349,6 +508,7 @@ struct ComicReaderPage: View {
     }
 
     private func handleReaderDisappear() {
+        ReaderIdleTimerKeeper.release(token: keepAwakeToken)
         viewModel.cancelAllPreloads()
         flushPendingHistoryRecord()
         flushReadingDurationSession()
@@ -642,13 +802,23 @@ struct ComicReaderPage: View {
         _ = moveReadingList(.next, completedCurrentBook: hasFinishedCurrentBook)
     }
 
+    private func syncKeepScreenAwake(_ isAwake: Bool) {
+        if isAwake {
+            ReaderIdleTimerKeeper.acquire(token: keepAwakeToken)
+        } else {
+            ReaderIdleTimerKeeper.release(token: keepAwakeToken)
+        }
+    }
+
     private func requestPreviousChapter() {
+        AppHaptics.lightImpact()
         Task {
             await loadPreviousChapter()
         }
     }
 
     private func requestNextChapter() {
+        AppHaptics.lightImpact()
         Task {
             await loadNextChapter()
         }
@@ -683,8 +853,11 @@ struct ComicReaderPage: View {
 
     @ViewBuilder
     private func wholeBookReaderContent(images: [ComicChapterImage]) -> some View {
-        GeometryReader { geometry in
-            let targetPixelWidth = readerTargetPixelWidth(for: geometry.size.width)
+        PicaxDuoMetricsReader { geometry, duoMetrics in
+            let continuousWidth = readerContinuousWidthMode.effectiveWidth(for: geometry.size.width)
+            let targetPixelWidth = readerTargetPixelWidth(
+                for: readerReadingMode == .topToBottomContinuous ? continuousWidth : geometry.size.width
+            )
             if readerReadingMode == .topToBottomContinuous {
                 ReaderWholeBookContinuousView(
                     initialBook: continuousBook,
@@ -702,6 +875,8 @@ struct ComicReaderPage: View {
                     retryInterval: boundedImageRetryInterval,
                     targetPixelWidth: targetPixelWidth,
                     displaySize: geometry.size,
+                    continuousWidthMode: readerContinuousWidthMode,
+                    backgroundColor: readerBackgroundColor,
                     zoomConfiguration: readerZoomConfiguration,
                     dimsImages: dimsReaderImages,
                     showsChapterComments: showsChapterCommentsAtEnd,
@@ -746,6 +921,12 @@ struct ComicReaderPage: View {
                     retryInterval: boundedImageRetryInterval,
                     targetPixelWidth: targetPixelWidth,
                     displaySize: geometry.size,
+                    duoMetrics: duoMetrics,
+                    displayScale: displayScale,
+                    dualPageMode: readerDualPageMode,
+                    dualPageCoverSingle: dualPageCoverSingle,
+                    dualPageSpineStyle: readerDualPageSpineStyle,
+                    backgroundColor: readerBackgroundColor,
                     zoomConfiguration: readerZoomConfiguration,
                     dimsImages: dimsReaderImages,
                     showsChapterComments: shouldShowChapterCommentsAtEnd,
@@ -854,7 +1035,8 @@ struct ComicReaderPage: View {
     @ViewBuilder
     private func continuousReaderContent(images: [ComicChapterImage]) -> some View {
         GeometryReader { geometry in
-            let targetPixelWidth = readerTargetPixelWidth(for: geometry.size.width)
+            let contentWidth = readerContinuousWidthMode.effectiveWidth(for: geometry.size.width)
+            let targetPixelWidth = readerTargetPixelWidth(for: contentWidth)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: CGFloat(imageSpacing)) {
@@ -864,18 +1046,19 @@ struct ComicReaderPage: View {
                                 retryCount: boundedImageRetryCount,
                                 retryInterval: boundedImageRetryInterval,
                                 targetPixelWidth: targetPixelWidth,
-                                displayWidth: geometry.size.width,
+                                displayWidth: contentWidth,
                                 containerSize: nil,
                                 isLoadAllowed: continuousLoadableImageIDs.contains(images[index].urlString),
                                 zoomConfiguration: readerZoomConfiguration,
                                 dimsImage: dimsReaderImages,
+                                pageNumber: index + 1,
                                 onAspectRatioResolved: { aspectRatio in
                                     let sourceScrollY = continuousScrollTracker.scrollY
                                     if let adjustedY = continuousScrollTracker.updateAspectRatio(
                                         aspectRatio,
                                         for: index,
                                         images: images,
-                                        displayWidth: geometry.size.width,
+                                        displayWidth: contentWidth,
                                         imageSpacing: CGFloat(imageSpacing),
                                         firstImageTopPadding: CGFloat(firstImageTopPadding),
                                         lastImageBottomPadding: CGFloat(lastImageBottomPadding)
@@ -923,13 +1106,20 @@ struct ComicReaderPage: View {
                             }
                         }
                     }
+                    .frame(width: contentWidth)
+                    .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
                     .readerContinuousScrollBridge(continuousScrollBridge) { metrics in
                         continuousScrollTracker.updateMetrics(metrics)
+                        if autoHidesUIOnScroll, showsReaderUI, metrics.isUserInteracting, metrics.offsetY > 24 {
+                            withAnimation(readerChromeAnimation) {
+                                setReaderUIHidden(true)
+                            }
+                        }
                     }
                 }
                 .coordinateSpace(name: continuousReaderCoordinateSpace)
-                .background(Color.black)
+                .background(readerBackgroundColor)
                 .ignoresSafeArea(.container)
                 .readerInteractionGesture(
                     size: geometry.size,
@@ -976,13 +1166,13 @@ struct ComicReaderPage: View {
                     syncContinuousVisiblePage(
                         pageFrames: pageFrames,
                         viewportHeight: geometry.size.height,
-                        viewportWidth: geometry.size.width,
+                        viewportWidth: contentWidth,
                         images: images,
                         targetPixelWidth: targetPixelWidth,
                         proxy: proxy
                     )
                 }
-                .onChange(of: geometry.size.width) { width in
+                .onChange(of: contentWidth) { width in
                     continuousScrollBridge.cancelPendingScrollAdjustment()
                     continuousViewportPosition.updateViewportWidth(
                         width,
@@ -1135,14 +1325,29 @@ struct ComicReaderPage: View {
 
     @ViewBuilder
     private func horizontalPagedReaderContent(images: [ComicChapterImage]) -> some View {
-        GeometryReader { geometry in
-            let targetPixelWidth = readerTargetPixelWidth(for: geometry.size.width)
+        PicaxDuoMetricsReader { geometry, duoMetrics in
+            let isDualPage = ReaderDualPagePlanner.shouldUseDualPage(
+                mode: readerDualPageMode,
+                readingMode: readerReadingMode,
+                viewportSize: geometry.size,
+                hasActiveVerticalFold: duoMetrics.activeFoldDivision?.axis == .vertical
+            )
+            let spreads = isDualPage ? makeHorizontalSpreads(for: images) : []
+            let targetPixelWidth = readerTargetPixelWidth(
+                for: isDualPage ? geometry.size.width / 2 : geometry.size.width
+            )
             ScrollViewReader { proxy in
-                horizontalPagedScroll(images: images, size: geometry.size, targetPixelWidth: targetPixelWidth)
+                horizontalPagedScroll(
+                    images: images,
+                    size: geometry.size,
+                    duoMetrics: duoMetrics,
+                    isDualPage: isDualPage,
+                    spreads: spreads,
+                    targetPixelWidth: targetPixelWidth
+                )
                     .frame(width: geometry.size.width, height: geometry.size.height)
-                    .background(Color.black)
+                    .background(readerBackgroundColor)
                     .environment(\.layoutDirection, readerReadingMode == .rightToLeft ? .rightToLeft : .leftToRight)
-                    .ignoresSafeArea(.container)
                     .readerInteractionGesture(
                         size: geometry.size,
                         mode: readerUIToggleMode,
@@ -1154,34 +1359,69 @@ struct ComicReaderPage: View {
                         toggleUI: { toggleReaderUI() },
                         turnPage: { direction in
                             Task {
-                                await turnPage(direction, images: images, targetPixelWidth: targetPixelWidth) { pageIndex in
-                                    setPagedPageIndex(pageIndex, animated: false)
-                                    if pageIndex == images.count, pagedCommentPageIndex(for: images) != nil {
-                                        scrollToComments(proxy: proxy, anchor: .leading, animated: true)
-                                    } else {
-                                        scrollToPage(pageIndex, proxy: proxy, anchor: .leading, animated: true)
-                                    }
-                                }
+                                await turnHorizontalPage(
+                                    direction,
+                                    images: images,
+                                    isDualPage: isDualPage,
+                                    spreads: spreads,
+                                    targetPixelWidth: targetPixelWidth,
+                                    proxy: proxy
+                                )
                             }
                         }
                     )
-                    .readerAutoPaging(isEnabled: isAutoPaging, interval: boundedAutoPageInterval) {
-                        handleAutoPageTick(images: images, targetPixelWidth: targetPixelWidth) { pageIndex in
-                            setPagedPageIndex(pageIndex, animated: false)
-                            if pageIndex == images.count, pagedCommentPageIndex(for: images) != nil {
-                                scrollToComments(proxy: proxy, anchor: .leading, animated: true)
-                            } else {
-                                scrollToPage(pageIndex, proxy: proxy, anchor: .leading, animated: true)
-                            }
-                        }
+                    .readerAutoPaging(isEnabled: isAutoPaging && !isChapterSheetPresented, interval: boundedAutoPageInterval) {
+                        handleHorizontalAutoPageTick(
+                            images: images,
+                            isDualPage: isDualPage,
+                            spreads: spreads,
+                            targetPixelWidth: targetPixelWidth,
+                            proxy: proxy
+                        )
                     }
                     .onAppear {
                         let pageIndex = syncPagedSelection(images: images, targetPixelWidth: targetPixelWidth)
-                        scrollToHorizontalPagedSelection(pageIndex, proxy: proxy)
+                        restoreHorizontalPagedScrollPosition(
+                            to: pageIndex,
+                            isDualPage: isDualPage,
+                            spreads: spreads,
+                            proxy: proxy
+                        )
                     }
                     .onChange(of: viewModel.currentChapterIndex) { _ in
                         let pageIndex = syncPagedSelection(images: images, targetPixelWidth: targetPixelWidth)
-                        scrollToHorizontalPagedSelection(pageIndex, proxy: proxy)
+                        restoreHorizontalPagedScrollPosition(
+                            to: pageIndex,
+                            isDualPage: isDualPage,
+                            spreads: spreads,
+                            proxy: proxy
+                        )
+                    }
+                    .onChange(of: geometry.size) { _ in
+                        restoreHorizontalPagedScrollPosition(
+                            to: pagedPageIndex,
+                            isDualPage: isDualPage,
+                            spreads: spreads,
+                            proxy: proxy
+                        )
+                    }
+                    .onChange(of: isDualPage) { newIsDualPage in
+                        let nextSpreads = newIsDualPage ? makeHorizontalSpreads(for: images) : []
+                        restoreHorizontalPagedScrollPosition(
+                            to: pagedPageIndex,
+                            isDualPage: newIsDualPage,
+                            spreads: nextSpreads,
+                            proxy: proxy
+                        )
+                    }
+                    .onChange(of: dualPageCoverSingle) { _ in
+                        guard isDualPage else { return }
+                        restoreHorizontalPagedScrollPosition(
+                            to: pagedPageIndex,
+                            isDualPage: true,
+                            spreads: makeHorizontalSpreads(for: images),
+                            proxy: proxy
+                        )
                     }
                     .onChange(of: pagedPageIndex) { newValue in
                         if images.indices.contains(newValue) {
@@ -1195,34 +1435,87 @@ struct ComicReaderPage: View {
                             targetPixelWidth: targetPixelWidth
                         ) { pageIndex in
                             setPagedPageIndex(pageIndex, animated: false)
-                            scrollToPage(pageIndex, proxy: proxy, anchor: .leading, animated: true)
+                            scrollToHorizontalPageTarget(
+                                pageIndex,
+                                isDualPage: isDualPage,
+                                spreads: spreads,
+                                proxy: proxy,
+                                animated: true
+                            )
                         }
                     }
             }
         }
+        .ignoresSafeArea(.container)
     }
 
     @ViewBuilder
-    private func horizontalPagedScroll(images: [ComicChapterImage], size: CGSize, targetPixelWidth: Int?) -> some View {
+    private func horizontalPagedScroll(
+        images: [ComicChapterImage],
+        size: CGSize,
+        duoMetrics: DuoViewportLayoutMetrics,
+        isDualPage: Bool,
+        spreads: [ReaderDualPageSpread],
+        targetPixelWidth: Int?
+    ) -> some View {
         let scroll = ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: 0) {
-                ForEach(images.indices, id: \.self) { index in
-                    ReaderImageView(
-                        image: images[index],
-                        retryCount: boundedImageRetryCount,
-                        retryInterval: boundedImageRetryInterval,
-                        targetPixelWidth: targetPixelWidth,
-                        containerSize: size,
-                        isLoadAllowed: isImageInPreloadWindow(index, around: pagedPageIndex, imageCount: images.count),
-                        zoomConfiguration: readerZoomConfiguration,
-                        dimsImage: dimsReaderImages
-                    )
-                    .frame(width: size.width, height: size.height)
-                    .id(readerPageID(index))
-                    .onAppear {
-                        guard !isRestoringPagedScrollPosition else { return }
-                        if pagedPageIndex != index {
-                            pagedPageIndex = index
+                if isDualPage {
+                    ForEach(spreads) { spread in
+                        ReaderDualPageSpreadView(
+                            spread: spread,
+                            images: images,
+                            readingMode: readerReadingMode,
+                            containerSize: size,
+                            duoMetrics: duoMetrics,
+                            spineStyle: readerDualPageSpineStyle,
+                            retryCount: boundedImageRetryCount,
+                            retryInterval: boundedImageRetryInterval,
+                            displayScale: displayScale,
+                            isLoadAllowed: { pageIndex in
+                                isImageInPreloadWindow(
+                                    pageIndex,
+                                    around: pagedPageIndex,
+                                    imageCount: images.count,
+                                    extraRadius: 2
+                                )
+                            },
+                            zoomConfiguration: readerZoomConfiguration,
+                            dimsImages: dimsReaderImages,
+                            backgroundColor: readerBackgroundColor,
+                            onAspectRatioResolved: { _, aspectRatio in
+                                if ReaderDualPagePlanner.isLandscapeSpreadImage(aspectRatio: aspectRatio) {
+                                    spreadAspectRatioRevision &+= 1
+                                }
+                            }
+                        )
+                        .id(readerSpreadID(spread))
+                        .onAppear {
+                            guard !isRestoringPagedScrollPosition else { return }
+                            if !spread.contains(pageIndex: pagedPageIndex) {
+                                pagedPageIndex = spread.primaryPageIndex
+                            }
+                        }
+                    }
+                } else {
+                    ForEach(images.indices, id: \.self) { index in
+                        ReaderImageView(
+                            image: images[index],
+                            retryCount: boundedImageRetryCount,
+                            retryInterval: boundedImageRetryInterval,
+                            targetPixelWidth: targetPixelWidth,
+                            containerSize: size,
+                            isLoadAllowed: isImageInPreloadWindow(index, around: pagedPageIndex, imageCount: images.count),
+                            zoomConfiguration: readerZoomConfiguration,
+                            dimsImage: dimsReaderImages
+                        )
+                        .frame(width: size.width, height: size.height)
+                        .id(readerPageID(index))
+                        .onAppear {
+                            guard !isRestoringPagedScrollPosition else { return }
+                            if pagedPageIndex != index {
+                                pagedPageIndex = index
+                            }
                         }
                     }
                 }
@@ -1252,11 +1545,13 @@ struct ComicReaderPage: View {
         scroll
             .modifier(ReaderPagingScrollModifier())
             .readerScrollOffsetObserver(axis: .horizontal) { oldValue, newValue in
-                syncPagedScrollOffset(
+                syncHorizontalPagedScrollOffset(
                     oldValue: oldValue,
                     newValue: newValue,
                     pageExtent: size.width,
                     images: images,
+                    isDualPage: isDualPage,
+                    spreads: spreads,
                     targetPixelWidth: targetPixelWidth
                 )
             }
@@ -1269,7 +1564,7 @@ struct ComicReaderPage: View {
             ScrollViewReader { proxy in
                 verticalPagedScroll(images: images, size: geometry.size, targetPixelWidth: targetPixelWidth)
                     .frame(width: geometry.size.width, height: geometry.size.height)
-                    .background(Color.black)
+                    .background(readerBackgroundColor)
                     .readerInteractionGesture(
                         size: geometry.size,
                         mode: readerUIToggleMode,
@@ -1292,7 +1587,7 @@ struct ComicReaderPage: View {
                             }
                         }
                     )
-                    .readerAutoPaging(isEnabled: isAutoPaging, interval: boundedAutoPageInterval) {
+                    .readerAutoPaging(isEnabled: isAutoPaging && !isChapterSheetPresented, interval: boundedAutoPageInterval) {
                         handleAutoPageTick(images: images, targetPixelWidth: targetPixelWidth) { pageIndex in
                             setPagedPageIndex(pageIndex, animated: false)
                             if pageIndex == images.count, pagedCommentPageIndex(for: images) != nil {
@@ -1309,6 +1604,9 @@ struct ComicReaderPage: View {
                     .onChange(of: viewModel.currentChapterIndex) { _ in
                         let pageIndex = syncPagedSelection(images: images, targetPixelWidth: targetPixelWidth)
                         scrollToPagedSelection(pageIndex, proxy: proxy)
+                    }
+                    .onChange(of: geometry.size) { _ in
+                        scrollToPagedSelection(pagedPageIndex, proxy: proxy)
                     }
                     .onChange(of: pagedPageIndex) { newValue in
                         if images.indices.contains(newValue) {
@@ -1463,6 +1761,20 @@ struct ComicReaderPage: View {
         "page-\(viewModel.currentChapterIndex)-\(index)"
     }
 
+    private func readerSpreadID(_ spread: ReaderDualPageSpread) -> String {
+        "spread-\(viewModel.currentChapterIndex)-\(spread.id)"
+    }
+
+    private func makeHorizontalSpreads(for images: [ComicChapterImage]) -> [ReaderDualPageSpread] {
+        _ = spreadAspectRatioRevision
+        return ReaderDualPagePlanner.buildSpreads(
+            pageCount: images.count,
+            coverSingle: dualPageCoverSingle
+        ) { index in
+            ReaderImageAspectRatioCache.shared.aspectRatio(for: images[index].urlString)
+        }
+    }
+
     private var continuousZoomResetID: String {
         "\(detail.item.platform.rawValue)-\(detail.item.id)-\(viewModel.currentChapterIndex)"
     }
@@ -1510,8 +1822,222 @@ struct ComicReaderPage: View {
         restorePagedScrollPosition(to: pageIndex, proxy: proxy, anchor: .top)
     }
 
-    private func scrollToHorizontalPagedSelection(_ pageIndex: Int, proxy: ScrollViewProxy) {
-        restorePagedScrollPosition(to: pageIndex, proxy: proxy, anchor: .leading)
+    private func scrollToHorizontalPageTarget(
+        _ pageIndex: Int,
+        isDualPage: Bool,
+        spreads: [ReaderDualPageSpread],
+        proxy: ScrollViewProxy,
+        animated: Bool
+    ) {
+        let targetID: String
+        if isDualPage {
+            let spreadIndex = ReaderDualPagePlanner.spreadIndex(containing: pageIndex, in: spreads)
+            guard spreads.indices.contains(spreadIndex) else { return }
+            targetID = readerSpreadID(spreads[spreadIndex])
+        } else {
+            targetID = readerPageID(pageIndex)
+        }
+        if animated {
+            withAnimation(readerPageTurnAnimation) {
+                proxy.scrollTo(targetID, anchor: .leading)
+            }
+        } else {
+            proxy.scrollTo(targetID, anchor: .leading)
+        }
+    }
+
+    private func restoreHorizontalPagedScrollPosition(
+        to pageIndex: Int,
+        isDualPage: Bool,
+        spreads: [ReaderDualPageSpread],
+        proxy: ScrollViewProxy
+    ) {
+        let token = UUID()
+        pagedScrollRestoreToken = token
+        isRestoringPagedScrollPosition = true
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            guard pagedScrollRestoreToken == token else { return }
+            scrollToHorizontalPageTarget(
+                pageIndex,
+                isDualPage: isDualPage,
+                spreads: spreads,
+                proxy: proxy,
+                animated: false
+            )
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                guard pagedScrollRestoreToken == token else { return }
+                isRestoringPagedScrollPosition = false
+            }
+        }
+    }
+
+    private func syncHorizontalPagedScrollOffset(
+        oldValue: CGFloat,
+        newValue: CGFloat,
+        pageExtent: CGFloat,
+        images: [ComicChapterImage],
+        isDualPage: Bool,
+        spreads: [ReaderDualPageSpread],
+        targetPixelWidth: Int?
+    ) {
+        guard isDualPage else {
+            syncPagedScrollOffset(
+                oldValue: oldValue,
+                newValue: newValue,
+                pageExtent: pageExtent,
+                images: images,
+                targetPixelWidth: targetPixelWidth
+            )
+            return
+        }
+        guard pageExtent.isFinite, pageExtent > 0, !spreads.isEmpty, !isRestoringPagedScrollPosition else { return }
+        let rawSlot = max(newValue / pageExtent, 0)
+        let incomingSlot: Int
+        if newValue < oldValue {
+            incomingSlot = Int(floor(rawSlot))
+        } else if newValue > oldValue {
+            incomingSlot = Int(ceil(rawSlot))
+        } else {
+            incomingSlot = Int(round(rawSlot))
+        }
+        let spreadIndex = min(max(incomingSlot, 0), spreads.count - 1)
+        let spread = spreads[spreadIndex]
+        guard !spread.contains(pageIndex: pagedPageIndex) else { return }
+        pagedPageIndex = spread.primaryPageIndex
+        updateReadingPage(spread.primaryPageIndex, totalPages: images.count, targetPixelWidth: targetPixelWidth)
+    }
+
+    private func turnHorizontalPage(
+        _ direction: ReaderPageTurnDirection,
+        images: [ComicChapterImage],
+        isDualPage: Bool,
+        spreads: [ReaderDualPageSpread],
+        targetPixelWidth: Int?,
+        allowsChapterTurn: Bool = true,
+        proxy: ScrollViewProxy
+    ) async -> Bool {
+        guard isDualPage, !spreads.isEmpty else {
+            return await turnPage(
+                direction,
+                images: images,
+                targetPixelWidth: targetPixelWidth,
+                allowsChapterTurn: allowsChapterTurn
+            ) { pageIndex in
+                setPagedPageIndex(pageIndex, animated: false)
+                if pageIndex == images.count, pagedCommentPageIndex(for: images) != nil {
+                    scrollToComments(proxy: proxy, anchor: .leading, animated: true)
+                } else {
+                    scrollToPage(pageIndex, proxy: proxy, anchor: .leading, animated: true)
+                }
+            }
+        }
+
+        let commentPageIndex = pagedCommentPageIndex(for: images)
+        if let commentPageIndex, pagedPageIndex == commentPageIndex, direction == .previous,
+           let lastSpread = spreads.last {
+            setPagedPageIndex(lastSpread.primaryPageIndex, animated: false)
+            scrollToHorizontalPageTarget(
+                lastSpread.primaryPageIndex,
+                isDualPage: true,
+                spreads: spreads,
+                proxy: proxy,
+                animated: true
+            )
+            updateReadingPage(lastSpread.primaryPageIndex, totalPages: images.count, targetPixelWidth: targetPixelWidth)
+            return true
+        }
+
+        if let nextPageIndex = ReaderDualPagePlanner.steppedPageIndex(
+            from: pagedPageIndex,
+            direction: direction,
+            in: spreads
+        ) {
+            setPagedPageIndex(nextPageIndex, animated: false)
+            scrollToHorizontalPageTarget(
+                nextPageIndex,
+                isDualPage: true,
+                spreads: spreads,
+                proxy: proxy,
+                animated: true
+            )
+            updateReadingPage(nextPageIndex, totalPages: images.count, targetPixelWidth: targetPixelWidth)
+            return true
+        }
+
+        if direction == .next, let commentPageIndex, pagedPageIndex != commentPageIndex {
+            setPagedPageIndex(commentPageIndex, animated: false)
+            scrollToComments(proxy: proxy, anchor: .leading, animated: true)
+            return true
+        }
+
+        guard allowsChapterTurn else { return false }
+        switch direction {
+        case .next:
+            guard viewModel.canLoadNextChapter else {
+                return moveReadingList(.next, respectsAutoAdvanceSetting: true, completedCurrentBook: true)
+            }
+            await viewModel.loadNextChapter(
+                account: platformAccounts.account(for: detail.item.platform),
+                preloadImageCount: boundedPreloadImageCount,
+                preloadDelay: readerPreloadDelay
+            )
+            return true
+        case .previous:
+            guard viewModel.canLoadPreviousChapter else {
+                return moveReadingList(.previous, respectsAutoAdvanceSetting: true)
+            }
+            await viewModel.loadPreviousChapter(
+                account: platformAccounts.account(for: detail.item.platform),
+                preloadImageCount: boundedPreloadImageCount,
+                preloadDelay: readerPreloadDelay
+            )
+            return true
+        }
+    }
+
+    private func handleHorizontalAutoPageTick(
+        images: [ComicChapterImage],
+        isDualPage: Bool,
+        spreads: [ReaderDualPageSpread],
+        targetPixelWidth: Int?,
+        proxy: ScrollViewProxy
+    ) {
+        guard isAutoPaging, !isAutoPagingTurnInFlight, !isChapterSheetPresented else { return }
+        isAutoPagingTurnInFlight = true
+        Task {
+            if await handlePagedAutoPagingAtCommentBoundary(images: images, selectPage: { pageIndex in
+                setPagedPageIndex(pageIndex, animated: false)
+                if pageIndex == images.count, pagedCommentPageIndex(for: images) != nil {
+                    scrollToComments(proxy: proxy, anchor: .leading, animated: true)
+                } else {
+                    scrollToHorizontalPageTarget(
+                        pageIndex,
+                        isDualPage: isDualPage,
+                        spreads: spreads,
+                        proxy: proxy,
+                        animated: true
+                    )
+                }
+            }) {
+                isAutoPagingTurnInFlight = false
+                return
+            }
+
+            let didTurn = await turnHorizontalPage(
+                .next,
+                images: images,
+                isDualPage: isDualPage,
+                spreads: spreads,
+                targetPixelWidth: targetPixelWidth,
+                allowsChapterTurn: autoPagingTurnsChapter,
+                proxy: proxy
+            )
+            isAutoPagingTurnInFlight = false
+            if !didTurn {
+                stopAutoPaging(toast: "已到最后一页")
+            }
+        }
     }
 
     private func restorePagedScrollPosition(to pageIndex: Int, proxy: ScrollViewProxy, anchor: UnitPoint) {
@@ -2031,8 +2557,13 @@ struct ComicReaderPage: View {
         continuousLoadableImageIDs = imageIDs
     }
 
-    private func isImageInPreloadWindow(_ index: Int, around pageIndex: Int, imageCount: Int) -> Bool {
-        preloadIndices(around: pageIndex, imageCount: imageCount).contains(index)
+    private func isImageInPreloadWindow(
+        _ index: Int,
+        around pageIndex: Int,
+        imageCount: Int,
+        extraRadius: Int = 0
+    ) -> Bool {
+        preloadIndices(around: pageIndex, imageCount: imageCount, extraRadius: extraRadius).contains(index)
     }
 
     private func expandedPreloadIndices(around indices: Set<Int>, imageCount: Int) -> Set<Int> {
@@ -2044,10 +2575,14 @@ struct ComicReaderPage: View {
         return result
     }
 
-    private func preloadIndices(around pageIndex: Int, imageCount: Int) -> Set<Int> {
+    private func preloadIndices(
+        around pageIndex: Int,
+        imageCount: Int,
+        extraRadius: Int = 0
+    ) -> Set<Int> {
         guard imageCount > 0 else { return [] }
         let boundedIndex = min(max(pageIndex, 0), imageCount - 1)
-        let radius = boundedPreloadImageCount
+        let radius = boundedPreloadImageCount + max(extraRadius, 0)
         let startIndex = max(boundedIndex - radius, 0)
         let endIndex = min(boundedIndex + radius, imageCount - 1)
         return Set(startIndex...endIndex)
@@ -2249,6 +2784,18 @@ struct ComicReaderPage: View {
         ReaderReadingMode(rawValue: readingMode) ?? .topToBottomContinuous
     }
 
+    private var readerDualPageMode: ReaderDualPageMode {
+        ReaderDualPageMode(rawValue: dualPageModeRaw) ?? .automatic
+    }
+
+    private var readerDualPageSpineStyle: ReaderDualPageSpineStyle {
+        ReaderDualPageSpineStyle(rawValue: dualPageSpineStyleRaw) ?? .seamless
+    }
+
+    private var readerContinuousWidthMode: ReaderContinuousWidthMode {
+        ReaderContinuousWidthMode(rawValue: continuousReadingWidthModeRaw) ?? .comfortable
+    }
+
     private var usesWholeBookContinuousReading: Bool {
         (wholeBookContinuousReading || usesMultiBookContinuousReading) && readerReadingMode != .pageCurl
     }
@@ -2289,11 +2836,11 @@ struct ComicReaderPage: View {
     }
 
     private var isAutoPaging: Bool {
-        !showsPageBookmarks && (autoPagingState?.wrappedValue ?? locallyAutoPaging)
+        !showsPageBookmarks && !showsQuickSettings && (autoPagingState?.wrappedValue ?? locallyAutoPaging)
     }
 
     private var showsProgressOverlay: Bool {
-        showsReaderUI || !progressFollowsUIVisibility
+        !showsInlineScrubber && (showsReaderUI || !progressFollowsUIVisibility)
     }
 
     private var showsSystemStatusOverlay: Bool {
@@ -2315,6 +2862,7 @@ struct ComicReaderPage: View {
     }
 
     private func toggleAutoPaging() {
+        AppHaptics.selection()
         if isAutoPaging {
             stopAutoPaging(toast: "已关闭自动翻页")
             return

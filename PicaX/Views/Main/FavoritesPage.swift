@@ -6,7 +6,7 @@ struct FavoritesPage: View {
     private let service = ComicContentService()
 
     var body: some View {
-        List {
+        PicaxGroupedList {
             Section("本地收藏夹") {
                 ForEach(service.localFolders) { folder in
                     NavigationLink {
@@ -47,7 +47,6 @@ struct FavoritesPage: View {
                 }
             }
         }
-        .picaxInsetGroupedListStyle()
         .background(AppColor.groupedBackground)
     }
 }
@@ -178,16 +177,33 @@ private struct FavoritePlatformFoldersPage: View {
     }
 }
 
+private enum FavoriteLocalSortOrder: String, CaseIterable, Identifiable {
+    case recent
+    case title
+    case platform
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .recent: "默认顺序"
+        case .title: "按标题"
+        case .platform: "按来源"
+        }
+    }
+}
+
 private struct FavoritesCollectionPage: View {
     let source: FavoriteCollectionSource
     let service: ComicContentService
     @State private var comics: [ComicListItem] = []
     @State private var filteredComics: [ComicListItem] = []
-    @State private var visibleLocalComicCount = Self.localFavoriteInitialCount
     @State private var isLoading = true
     @State private var isLoadingMoreFavorites = false
     @State private var isPreparingReadAll = false
     @State private var errorMessage: String?
+    @State private var loadMoreError: String?
+    @State private var localSortOrder: FavoriteLocalSortOrder = .recent
     @State private var downloadSheetContext: FavoriteDownloadSheetContext?
     @State private var searchText = ""
     @State private var nextFavoritePage = 2
@@ -195,9 +211,6 @@ private struct FavoritesCollectionPage: View {
     @State private var loadedComicIDs = Set<String>()
     @State private var readingListRequest: ReadingListRequest?
     @State private var filterTask: Task<Void, Never>?
-
-    private static let localFavoriteInitialCount = 48
-    private static let localFavoriteBatchSize = 48
 
     var body: some View {
         Group {
@@ -222,24 +235,25 @@ private struct FavoritesCollectionPage: View {
                 ContentUnavailableView("没有匹配收藏", systemImage: "magnifyingglass", description: Text("换个关键词再试"))
             } else {
                 ComicListSection(
-                    comics: visibleComics,
+                    comics: sortedFilteredComics,
                     service: service,
                     isLoadingMore: isLoadingMoreFavorites,
-                    hasMore: canLoadMoreFavorites,
+                    hasMore: hasMoreRemoteFavorites,
+                    loadMoreError: loadMoreError,
                     appliesBlocking: false,
                     appliesReadProgressFilter: false,
                     appliesReadLaterFilter: false,
                     showsReadAll: true,
                     readAllTitle: source.title,
-                    readAllComics: filteredComics,
+                    readAllComics: sortedFilteredComics,
                     isPreparingReadAll: isPreparingReadAll,
                     readAllAction: {
                         Task {
                             await prepareReadAll()
                         }
                     },
-                    loadMore: favoriteLoadMoreAction,
-                    removeFavorite: removeFavoriteAction
+                    onDeleteItem: localDeleteAction,
+                    loadMore: favoriteLoadMoreAction
                 )
                 .refreshable {
                     await load(force: true)
@@ -261,6 +275,19 @@ private struct FavoritesCollectionPage: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .picaxTopBarTrailing) {
+                Menu {
+                    Picker("排序", selection: $localSortOrder) {
+                        ForEach(FavoriteLocalSortOrder.allCases) { order in
+                            Text(order.title).tag(order)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                }
+                .accessibilityLabel("排序")
+
+                ComicListLayoutToggleButton()
+
                 if showsDownloadAllButton {
                     Button {
                         downloadSheetContext = FavoriteDownloadSheetContext(
@@ -297,63 +324,55 @@ private struct FavoritesCollectionPage: View {
         .task {
             await load()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .picaxLocalFavoritesDidChange)) { _ in
+            guard case .local = source else { return }
+            Task {
+                await load(force: true)
+            }
+        }
         .onDisappear {
             filterTask?.cancel()
             filterTask = nil
         }
     }
 
-    private var visibleComics: [ComicListItem] {
-        guard source.usesLocalBatching else {
-            return filteredComics
+    private var sortedFilteredComics: [ComicListItem] {
+        switch localSortOrder {
+        case .recent:
+            filteredComics
+        case .title:
+            filteredComics.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .platform:
+            filteredComics.sorted {
+                if $0.platformTitle != $1.platformTitle {
+                    return $0.platformTitle.localizedStandardCompare($1.platformTitle) == .orderedAscending
+                }
+                return $0.title.localizedStandardCompare($1.title) == .orderedAscending
+            }
         }
-        return Array(filteredComics.prefix(visibleLocalComicCount))
+    }
+
+    private var localDeleteAction: ((ComicListItem) -> Void)? {
+        guard case .local(let folder) = source else { return nil }
+        return { item in
+            service.removeLocalFavorite(item: item, folder: folder)
+            comics.removeAll { $0.readingHistoryID == item.readingHistoryID }
+            filteredComics.removeAll { $0.readingHistoryID == item.readingHistoryID }
+            loadedComicIDs.remove(item.readingHistoryID)
+        }
     }
 
     private var normalizedSearchText: String {
         searchText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var canLoadMoreLocalComics: Bool {
-        source.usesLocalBatching && visibleLocalComicCount < filteredComics.count
-    }
-
-    private var canLoadMoreFavorites: Bool {
-        if source.usesLocalBatching {
-            return canLoadMoreLocalComics
-        }
-        return hasMoreRemoteFavorites
-    }
-
     private var favoriteLoadMoreAction: (() -> Void)? {
-        if source.usesLocalBatching {
-            guard canLoadMoreLocalComics else { return nil }
-            return {
-                loadMoreLocalComics()
-            }
-        }
-        guard hasMoreRemoteFavorites else { return nil }
+        guard !source.usesLocalBatching, hasMoreRemoteFavorites else { return nil }
         return {
             Task {
                 await loadMoreRemoteFavorites()
             }
         }
-    }
-
-    private var removeFavoriteAction: ((ComicListItem) -> Void)? {
-        guard case .local = source else { return nil }
-        return removeLocalFavorite
-    }
-
-    private func removeLocalFavorite(_ item: ComicListItem) {
-        guard case .local(let folder) = source else { return }
-        filterTask?.cancel()
-        filterTask = nil
-        service.removeLocalFavorite(item: item, folder: folder)
-        let id = item.readingHistoryID
-        comics.removeAll { $0.readingHistoryID == id }
-        filteredComics.removeAll { $0.readingHistoryID == id }
-        loadedComicIDs.remove(id)
     }
 
     private var canOpenDownloadSheet: Bool {
@@ -362,11 +381,6 @@ private struct FavoritesCollectionPage: View {
 
     private var showsDownloadAllButton: Bool {
         normalizedSearchText.isEmpty
-    }
-
-    private func loadMoreLocalComics() {
-        guard source.usesLocalBatching, visibleLocalComicCount < filteredComics.count else { return }
-        visibleLocalComicCount = min(filteredComics.count, visibleLocalComicCount + Self.localFavoriteBatchSize)
     }
 
     private func queueFilteredComicsRefresh(resetVisibleCount: Bool) {
@@ -384,9 +398,6 @@ private struct FavoritesCollectionPage: View {
             let filtered = try await ComicListBackgroundProcessing.filteredFavorites(from: sourceComics, keyword: keyword)
             guard !Task.isCancelled else { return }
             filteredComics = filtered
-            if resetVisibleCount {
-                visibleLocalComicCount = Self.localFavoriteInitialCount
-            }
         } catch where error.isTaskCancellation {
             return
         } catch {
@@ -409,6 +420,7 @@ private struct FavoritesCollectionPage: View {
         }
         isLoadingMoreFavorites = false
         errorMessage = nil
+        loadMoreError = nil
         defer { isLoading = false }
         do {
             let nextComics: [ComicListItem]
@@ -453,7 +465,6 @@ private struct FavoritesCollectionPage: View {
             hasMoreRemoteFavorites = nextHasMore
             nextFavoritePage = followingPage
             loadedComicIDs = nextLoadedComicIDs
-            visibleLocalComicCount = Self.localFavoriteInitialCount
         } catch where error.isTaskCancellation {
             return
         } catch {
@@ -471,14 +482,14 @@ private struct FavoritesCollectionPage: View {
     private func loadMoreRemoteFavorites() async {
         guard hasMoreRemoteFavorites, !isLoadingMoreFavorites else { return }
         isLoadingMoreFavorites = true
+        loadMoreError = nil
         defer { isLoadingMoreFavorites = false }
         do {
             try await loadNextRemoteFavoritesPage()
         } catch where error.isTaskCancellation {
             return
         } catch {
-            errorMessage = error.localizedDescription
-            hasMoreRemoteFavorites = false
+            loadMoreError = error.localizedDescription
         }
     }
 

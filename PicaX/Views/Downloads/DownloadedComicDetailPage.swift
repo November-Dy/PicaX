@@ -5,14 +5,11 @@ struct DownloadedComicDetailPage: View {
     let record: DownloadRecord
     let service: ComicContentService
     let openSearch: (ComicTagReference) -> Void
+    var openChapter: ((Int) -> Void)? = nil
     @State private var commentSheet: DownloadedLocalCommentSheetContext?
 
     var body: some View {
-        let downloadedChaptersByIndex = record.chapters.reduce(into: [Int: DownloadedChapterRecord]()) { result, chapter in
-            result[chapter.index] = chapter
-        }
-
-        List {
+        PicaxGroupedList {
             Section {
                 DownloadedComicLocalHeader(record: record, coverURL: localCoverURL)
                     .padding(.vertical, 4)
@@ -23,8 +20,17 @@ struct DownloadedComicDetailPage: View {
                     Button {
                         commentSheet = DownloadedLocalCommentSheetContext(item: record.item, comments: localComments)
                     } label: {
-                        Label("查看评论", systemImage: "text.bubble")
+                        HStack {
+                            Label("查看评论", systemImage: "text.bubble")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                 }
             }
 
@@ -32,6 +38,25 @@ struct DownloadedComicDetailPage: View {
                 ComicDetailNavigationLink(item: record.item, service: service) {
                     Label("打开联网详情页", systemImage: "network")
                 }
+
+                #if os(macOS)
+                if let localDirectoryURL = downloadService.localComicDirectoryURL(for: record) {
+                    Button {
+                        MacOSDesktopService.revealInFinder(localDirectoryURL)
+                    } label: {
+                        HStack {
+                            Label("在访达中显示", systemImage: "folder")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: "arrow.up.forward.app")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                #endif
 
                 if copyItem.copyAction != nil {
                     ComicCopyActionButton(item: copyItem)
@@ -71,16 +96,32 @@ struct DownloadedComicDetailPage: View {
             }
 
             Section("章节") {
-                ForEach(Array(localChapters.enumerated()), id: \.element.id) { index, chapter in
-                    DownloadedLocalChapterRow(
-                        chapter: chapter,
-                        downloadedChapter: downloadedChaptersByIndex[index],
-                        accentColor: record.item.accentColor
-                    )
+                ForEach(localChapterEntries) { entry in
+                    if let downloadedChapter = entry.downloaded, let openChapter {
+                        Button {
+                            AppHaptics.selection()
+                            openChapter(entry.originalIndex)
+                        } label: {
+                            DownloadedLocalChapterRow(
+                                chapter: entry.chapter,
+                                downloadedChapter: downloadedChapter,
+                                accentColor: record.item.accentColor,
+                                showsDisclosure: true
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        DownloadedLocalChapterRow(
+                            chapter: entry.chapter,
+                            downloadedChapter: entry.downloaded,
+                            accentColor: record.item.accentColor,
+                            showsDisclosure: false
+                        )
+                    }
                 }
             }
         }
-        .picaxInsetGroupedListStyle()
         .background(AppColor.groupedBackground)
         .picaxSensitiveImageContent(localCoverURL != nil)
         .navigationTitle("本地详情")
@@ -88,6 +129,7 @@ struct DownloadedComicDetailPage: View {
         .sheet(item: $commentSheet) { context in
             DownloadedLocalCommentsSheet(item: context.item, comments: context.comments)
                 .picaxPresentationDetents([.medium, .large])
+                .picaxMacSheetFrame(width: 520, height: 540)
         }
     }
 
@@ -131,13 +173,42 @@ struct DownloadedComicDetailPage: View {
         downloadService.localCoverURL(for: record) ?? record.item.coverURL
     }
 
-    private var localChapters: [ComicChapter] {
-        if let chapters = localDetail?.chapters, !chapters.isEmpty {
-            return chapters
+    private var localChapterEntries: [DownloadedLocalChapterEntry] {
+        let downloadedByIndex = record.chapters.reduce(into: [Int: DownloadedChapterRecord]()) { result, chapter in
+            result[chapter.index] = chapter
         }
-        return record.chapters.map(\.chapter)
+
+        if let chapters = localDetail?.chapters, !chapters.isEmpty {
+            return chapters.enumerated().map { index, chapter in
+                DownloadedLocalChapterEntry(
+                    originalIndex: index,
+                    chapter: chapter,
+                    downloaded: downloadedByIndex[index]
+                )
+            }
+        }
+
+        return record.chapters
+            .sorted { $0.index < $1.index }
+            .map { downloaded in
+                DownloadedLocalChapterEntry(
+                    originalIndex: downloaded.index,
+                    chapter: downloaded.chapter,
+                    downloaded: downloaded
+                )
+            }
     }
 
+}
+
+private struct DownloadedLocalChapterEntry: Identifiable {
+    let originalIndex: Int
+    let chapter: ComicChapter
+    let downloaded: DownloadedChapterRecord?
+
+    var id: String {
+        "\(originalIndex)-\(chapter.id)"
+    }
 }
 
 private struct DownloadedComicLocalHeader: View {
@@ -150,7 +221,7 @@ private struct DownloadedComicLocalHeader: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(record.item.title.trimmingCharacters(in: .whitespacesAndNewlines))
-                    .font(.title3)
+                    .font(.title3.weight(.semibold))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -166,7 +237,7 @@ private struct DownloadedComicLocalHeader: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(record.item.accentColor)
 
-                Text(record.directoryName)
+                Text("\(record.item.platformTitle) · \(record.updatedAtText)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -180,19 +251,29 @@ private struct DownloadedLocalChapterRow: View {
     let chapter: ComicChapter
     let downloadedChapter: DownloadedChapterRecord?
     let accentColor: Color
+    let showsDisclosure: Bool
 
     var body: some View {
-        Label {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(chapter.title)
-                    .foregroundStyle(.primary)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        HStack(spacing: 8) {
+            Label {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(chapter.title)
+                        .foregroundStyle(.primary)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: downloadedChapter == nil ? "circle" : "checkmark.circle.fill")
+                    .foregroundStyle(downloadedChapter == nil ? Color.secondary : accentColor)
             }
-        } icon: {
-            Image(systemName: downloadedChapter == nil ? "circle" : "checkmark.circle.fill")
-                .foregroundStyle(downloadedChapter == nil ? Color.secondary : accentColor)
+
+            if showsDisclosure {
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
         }
         .padding(.vertical, 4)
     }

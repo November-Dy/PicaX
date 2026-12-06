@@ -76,9 +76,11 @@ struct BlockingKeywordSettingsView: View {
         }
         .sheet(item: $editedRule) { request in
             BlockingKeywordAddSheet(scope: request.scope, original: request.keyword)
+                .picaxMacSheetFrame(width: 460, height: 300, minWidth: 400, minHeight: 260)
         }
         .sheet(item: $addScope) { scope in
             BlockingKeywordAddSheet(scope: scope)
+                .picaxMacSheetFrame(width: 460, height: 300, minWidth: 400, minHeight: 260)
         }
     }
 
@@ -147,12 +149,17 @@ private struct BlockingKeywordAddSheet: View {
                     Button("保存", action: addKeyword)
                 }
             }
-            .alert(item: $feedback) { feedback in
-                Alert(
-                    title: Text(feedback.title),
-                    message: Text(feedback.message),
-                    dismissButton: .default(Text("好"))
-                )
+            .alert(
+                feedback?.title ?? "",
+                isPresented: Binding(
+                    get: { feedback != nil },
+                    set: { if !$0 { feedback = nil } }
+                ),
+                presenting: feedback
+            ) { _ in
+                Button("好", role: .cancel) {}
+            } message: { feedback in
+                Text(feedback.message)
             }
         }
     }

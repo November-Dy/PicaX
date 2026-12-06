@@ -2,6 +2,8 @@ import Foundation
 import SwiftUI
 #if os(iOS)
 import UIKit
+#elseif os(macOS)
+import AppKit
 #endif
 
 struct ReaderScrollTargetLayoutModifier: ViewModifier {
@@ -19,10 +21,57 @@ struct ReaderPagingScrollModifier: ViewModifier {
         if #available(iOS 17.0, *) {
             content.scrollTargetBehavior(.paging)
         } else {
+            #if os(iOS)
+            content.background(ReaderLegacyPagingScrollViewEnabler())
+            #else
             content
+            #endif
         }
     }
 }
+
+#if os(iOS)
+private struct ReaderLegacyPagingScrollViewEnabler: UIViewRepresentable {
+    func makeUIView(context: Context) -> EnablerView {
+        EnablerView()
+    }
+
+    func updateUIView(_ uiView: EnablerView, context: Context) {
+        uiView.enablePagingIfNeeded()
+    }
+
+    final class EnablerView: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            enablePagingIfNeeded()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            enablePagingIfNeeded()
+        }
+
+        func enablePagingIfNeeded() {
+            var ancestor: UIView? = superview
+            while let current = ancestor {
+                if let scrollView = current as? UIScrollView {
+                    if !scrollView.isPagingEnabled {
+                        scrollView.isPagingEnabled = true
+                    }
+                    return
+                }
+                if let childScrollView = current.subviews.compactMap({ $0 as? UIScrollView }).first {
+                    if !childScrollView.isPagingEnabled {
+                        childScrollView.isPagingEnabled = true
+                    }
+                    return
+                }
+                ancestor = current.superview
+            }
+        }
+    }
+}
+#endif
 
 enum ReaderPageTurnDirection {
     case previous
@@ -100,12 +149,34 @@ final class ReaderContinuousScrollBridge {
         self.pendingScroll = nil
         _ = self.scroll(toY: pendingScroll.y, animated: pendingScroll.animated)
     }
+    #elseif os(macOS)
+    private weak var scrollView: NSScrollView?
+    private var pendingScroll: (y: CGFloat, animated: Bool)?
+    private var pendingAdjustmentY: CGFloat = 0
+    private var pendingAdjustmentExpectedY: CGFloat?
+    private var macOSUserInteracting = false
+
+    func attach(scrollView: NSScrollView?) {
+        if self.scrollView !== scrollView {
+            cancelPendingScrollAdjustment()
+        }
+        self.scrollView = scrollView
+        guard scrollView != nil, let pendingScroll else { return }
+        self.pendingScroll = nil
+        _ = self.scroll(toY: pendingScroll.y, animated: pendingScroll.animated)
+    }
+
+    func setUserInteracting(_ interacting: Bool) {
+        macOSUserInteracting = interacting
+    }
     #endif
 
     var isUserInteracting: Bool {
         #if os(iOS)
         guard let scrollView else { return false }
         return scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating
+        #elseif os(macOS)
+        return macOSUserInteracting
         #else
         return false
         #endif
@@ -114,6 +185,12 @@ final class ReaderContinuousScrollBridge {
     var currentScrollY: CGFloat? {
         #if os(iOS)
         scrollView?.contentOffset.y
+        #elseif os(macOS)
+        guard let scrollView else { return nil }
+        let clipBounds = scrollView.contentView.bounds
+        let docHeight = scrollView.documentView?.bounds.height ?? clipBounds.height
+        let isFlipped = scrollView.documentView?.isFlipped ?? true
+        return isFlipped ? max(clipBounds.origin.y, 0) : max(docHeight - clipBounds.height - clipBounds.origin.y, 0)
         #else
         nil
         #endif
@@ -138,13 +215,38 @@ final class ReaderContinuousScrollBridge {
             animated: animated
         )
         return true
+        #elseif os(macOS)
+        guard let scrollView else {
+            pendingScroll = (y, animated)
+            return false
+        }
+        let clipView = scrollView.contentView
+        let docHeight = scrollView.documentView?.bounds.height ?? clipView.bounds.height
+        let maxY = max(docHeight - clipView.bounds.height, 0)
+        let clampedY = min(max(y, 0), maxY)
+        guard clampedY.isFinite else { return false }
+
+        let isFlipped = scrollView.documentView?.isFlipped ?? true
+        let originY = isFlipped ? clampedY : max(docHeight - clipView.bounds.height - clampedY, 0)
+        let targetPoint = NSPoint(x: clipView.bounds.origin.x, y: originY)
+        if animated {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.2
+                clipView.animator().setBoundsOrigin(targetPoint)
+            }
+            scrollView.reflectScrolledClipView(clipView)
+        } else {
+            clipView.scroll(to: targetPoint)
+            scrollView.reflectScrolledClipView(clipView)
+        }
+        return true
         #else
         return false
         #endif
     }
 
     func scheduleScrollAdjustment(by adjustmentY: CGFloat, expectedCurrentY: CGFloat) {
-        #if os(iOS)
+        #if os(iOS) || os(macOS)
         guard adjustmentY.isFinite,
               abs(adjustmentY) > 0.5,
               expectedCurrentY.isFinite else {
@@ -168,8 +270,8 @@ final class ReaderContinuousScrollBridge {
     }
 
     func applyPendingScrollAdjustmentIfNeeded() {
-        #if os(iOS)
-        guard let scrollView,
+        #if os(iOS) || os(macOS)
+        guard scrollView != nil,
               abs(pendingAdjustmentY) > 0.5,
               let expectedY = pendingAdjustmentExpectedY else {
             return
@@ -179,7 +281,7 @@ final class ReaderContinuousScrollBridge {
             return
         }
 
-        let currentY = max(scrollView.contentOffset.y, 0)
+        let currentY = max(currentScrollY ?? 0, 0)
         guard abs(currentY - expectedY) <= 1 else {
             cancelPendingScrollAdjustment()
             return
@@ -192,7 +294,7 @@ final class ReaderContinuousScrollBridge {
     }
 
     func cancelPendingScrollAdjustment() {
-        #if os(iOS)
+        #if os(iOS) || os(macOS)
         pendingAdjustmentY = 0
         pendingAdjustmentExpectedY = nil
         #endif
@@ -417,6 +519,16 @@ extension View {
             )
                 .frame(width: 0, height: 0)
         }
+        #elseif os(macOS)
+        background {
+            MacOSReaderScrollViewResolver(
+                bridge: bridge,
+                onMetricsChange: onMetricsChange,
+                offsetAxis: nil,
+                onOffsetChange: nil
+            )
+                .frame(width: 0, height: 0)
+        }
         #else
         self
         #endif
@@ -430,6 +542,16 @@ extension View {
         #if os(iOS)
         background {
             ReaderScrollViewResolver(
+                bridge: nil,
+                onMetricsChange: nil,
+                offsetAxis: axis,
+                onOffsetChange: onChange
+            )
+                .frame(width: 0, height: 0)
+        }
+        #elseif os(macOS)
+        background {
+            MacOSReaderScrollViewResolver(
                 bridge: nil,
                 onMetricsChange: nil,
                 offsetAxis: axis,

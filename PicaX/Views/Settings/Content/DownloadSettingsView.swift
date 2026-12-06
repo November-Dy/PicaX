@@ -18,7 +18,7 @@ struct DownloadSettingsView: View {
     @AppStorage(DownloadSettingsKey.progressNotificationUpdateIntervalSeconds) private var progressNotificationUpdateIntervalSeconds = DownloadSettingsKey.defaultProgressNotificationUpdateIntervalSeconds
 
     var body: some View {
-        List {
+        PicaxGroupedList {
             Section {
                 Toggle("默认保存评论区", isOn: $downloadsCommentsByDefault)
                 Toggle("已下载阅读计入历史", isOn: $recordsDownloadedReadingHistory)
@@ -64,7 +64,7 @@ struct DownloadSettingsView: View {
 
             Section {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("ZIP 文件名格式")
+                    Text("导出文件名格式")
                         .font(.subheadline)
 
                     TextField(DownloadSettingsKey.defaultArchiveFileNameTemplate, text: $archiveFileNameTemplate)
@@ -79,7 +79,7 @@ struct DownloadSettingsView: View {
             } header: {
                 Text("导出")
             } footer: {
-                Text("留空时使用漫画标题。可用：{title}、{id}、{platform}、{date}。")
+                Text("适用于 ZIP 与 PDF 导出；留空时使用漫画标题。可用：{title}、{id}、{platform}、{date}。")
             }
 
             Section {
@@ -155,17 +155,16 @@ struct DownloadSettingsView: View {
                 Text("限速会应用到之后的图片下载。")
             }
         }
-        .picaxInsetGroupedListStyle()
         .navigationTitle("下载")
         .picaxHidesTabBar()
         #if os(iOS)
-        .onChange(of: showsProgressNotifications) { _ in
+        .picaxOnChange(of: showsProgressNotifications) { _, _ in
             downloadService.refreshProgressPresentation()
         }
-        .onChange(of: showsProgressLiveActivity) { _ in
+        .picaxOnChange(of: showsProgressLiveActivity) { _, _ in
             downloadService.refreshProgressPresentation()
         }
-        .onChange(of: progressNotificationUpdateIntervalSeconds) { _ in
+        .picaxOnChange(of: progressNotificationUpdateIntervalSeconds) { _, _ in
             downloadService.refreshProgressPresentation()
         }
         #endif

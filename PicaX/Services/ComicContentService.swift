@@ -34,7 +34,7 @@ struct ComicContentService: Sendable {
         case .nhentai:
             return try await loadNhentaiExplore(entry: entry, page: page)
         case .eHentai:
-            return try await loadEhentaiExplore(entry: entry, page: page)
+            return try await loadEhentaiExplore(entry: entry, page: page, account: account)
         case .htManga:
             return try await loadHtMangaExplore(entry: entry, page: page)
         case .jmComic:
@@ -46,8 +46,8 @@ struct ComicContentService: Sendable {
         }
     }
 
-    func loadEhentaiSubscription(page: Int = 1) async throws -> [ComicListItem] {
-        try await loadEhentaiWatched(page: page)
+    func loadEhentaiSubscription(page: Int = 1, account: PlatformAccount? = nil) async throws -> [ComicListItem] {
+        try await loadEhentaiWatched(page: page, account: account)
     }
 
     func loadFavorites(account: PlatformAccount, folder: PlatformFavoriteFolder? = nil) async throws -> [ComicListItem] {
@@ -82,6 +82,10 @@ struct ComicContentService: Sendable {
 
     func removeLocalFavorite(item: ComicListItem, folder: LocalFavoriteFolder) {
         localStore.remove(item: item, folderID: folder.id)
+    }
+
+    nonisolated func localFavoriteFolderIDs(containing item: ComicListItem) -> Set<String> {
+        localStore.folderIDs(containing: item)
     }
 
     func supportsPlatformFavorite(platform: ComicPlatform) -> Bool {
@@ -233,7 +237,7 @@ struct ComicContentService: Sendable {
         case .nhentai:
             throw ComicContentError.loginRequired("NHentai 账号校验需要 Web 登录后的 access_token，请通过网页登录。")
         case .eHentai:
-            throw ComicContentError.loginRequired("E-Hentai 账号校验需要网页登录 cookie，请通过网页登录。")
+            throw ComicContentError.loginRequired("E-Hentai 账号校验需要网页登录或 Cookie 登录。")
         case .jmComic:
             let cookies = HTTPCookieStorage.makeEphemeral()
             let loginInfo = try await jmLoginInfo(username: trimmedUsername, password: trimmedPassword, cookies: cookies)
@@ -259,6 +263,109 @@ struct ComicContentService: Sendable {
             return account
         case .hitomi, .local:
             throw ComicContentError.unsupported("Hitomi 没有账号密码登录接口。")
+        }
+    }
+
+    func validateCookieLogin(
+        platform: ComicPlatform,
+        entries: [ParsedCookieEntry],
+        userAgent: String? = nil,
+        customUsername: String? = nil,
+        verifiesOnline: Bool = true
+    ) async throws -> PlatformAccount {
+        guard platform.supportsCookieLogin else {
+            throw PlatformCookieLoginError.unsupportedPlatform(platform)
+        }
+
+        let baseURLString: String
+        switch platform {
+        case .jmComic:
+            baseURLString = jmBaseURLs.first ?? PlatformFeatureSettings.frontendBaseURL(for: .jmComic)
+        default:
+            baseURLString = PlatformFeatureSettings.frontendBaseURL(for: platform)
+        }
+
+        var storedCookies = try PlatformCookieLoginParser.buildStoredCookies(
+            from: entries,
+            for: platform,
+            baseURLString: baseURLString
+        )
+
+        if platform == .jmComic {
+            var seenIDs = Set(storedCookies.map(\.id))
+            let hosts = jmBaseURLs.compactMap { URL(string: $0)?.host?.lowercased() }
+            for entry in entries where !entry.name.isEmpty && !entry.value.isEmpty {
+                for host in hosts {
+                    let stored = StoredHTTPCookie(
+                        name: entry.name,
+                        value: entry.value,
+                        domain: host,
+                        path: entry.path ?? "/",
+                        expiresDate: entry.expiresDate,
+                        isSecure: entry.isSecure ?? true
+                    )
+                    if seenIDs.insert(stored.id).inserted {
+                        storedCookies.append(stored)
+                    }
+                }
+            }
+        }
+
+        let account = try PlatformCookieLoginParser.buildAccount(
+            for: platform,
+            cookies: storedCookies,
+            baseURLString: baseURLString,
+            userAgent: userAgent,
+            customUsername: customUsername
+        )
+
+        guard verifiesOnline, platform.supportsOnlineCookieVerification else {
+            return account
+        }
+
+        switch platform {
+        case .eHentai:
+            return try await verifyEhentaiCookieAccount(account)
+        case .nhentai:
+            if account.credential.token?.isEmpty == false {
+                _ = try await loadNhentaiFavorites(account: account, page: 1)
+                return account
+            }
+            guard let url = URL(string: "\(PlatformFeatureSettings.frontendBaseURL(for: .nhentai))/favorites/") else {
+                throw ComicContentError.invalidURL("nhentai favorites verify")
+            }
+            var headers = webHeaders(referer: PlatformFeatureSettings.frontendBaseURL(for: .nhentai), userAgent: account.credential.userAgent)
+            let cookieHeader = nhentaiCookieHeader(account: account)
+            if !cookieHeader.isEmpty {
+                headers["Cookie"] = cookieHeader
+            }
+            let html = try await requestString(url: url, headers: headers)
+            guard !html.localizedCaseInsensitiveContains("name=\"username\""),
+                  !html.localizedCaseInsensitiveContains("/login/") || html.localizedCaseInsensitiveContains("/logout") else {
+                throw PlatformCookieLoginError.invalidCredentials("NHentai Cookie 已失效，请重新获取 access_token 或 sessionid。")
+            }
+            return account
+        case .htManga:
+            let base = htMangaBaseURL
+            let storage = try htMangaCookieStorage(account: account)
+            guard let url = URL(string: "\(base)/users.html") else {
+                throw ComicContentError.invalidURL("htmanga verify")
+            }
+            let html = try await requestString(
+                url: url,
+                headers: webHeaders(referer: base, userAgent: account.credential.userAgent),
+                cookies: storage
+            )
+            guard !html.contains("users-check_login.html"),
+                  !html.contains("login_name") else {
+                throw PlatformCookieLoginError.invalidCredentials("绅士漫画 Cookie 已失效或未登录，请重新获取。")
+            }
+            return account
+        case .jmComic:
+            _ = try await loadJmComicFavoriteFolders(account: account)
+            return account
+        case .hitomi, .picacg, .local:
+            return account
         }
     }
 
@@ -299,7 +406,7 @@ struct ComicContentService: Sendable {
         case .nhentai:
             return try await searchNhentai(query: searchKeywordByTranslatingChineseTerms(tag.query, for: .nhentai), page: page)
         case .eHentai:
-            return try await searchEhentai(query: searchKeywordByTranslatingChineseTerms(tag.query, for: .eHentai), page: page)
+            return try await searchEhentai(query: searchKeywordByTranslatingChineseTerms(tag.query, for: .eHentai), page: page, account: account)
         case .htManga:
             return try await searchHtManga(tag: tag, page: page)
         case .jmComic:
@@ -330,7 +437,7 @@ struct ComicContentService: Sendable {
             return try await searchNhentai(query: resolvedOptions.keyword(translatedKeyword, for: platform), page: page, sort: resolvedOptions.sortValue(for: platform))
         case .eHentai:
             let translatedKeyword = searchKeywordByTranslatingChineseTerms(trimmed, for: platform)
-            return try await searchEhentai(query: resolvedOptions.keyword(translatedKeyword, for: platform), page: page)
+            return try await searchEhentai(query: resolvedOptions.keyword(translatedKeyword, for: platform), page: page, account: account)
         case .htManga:
             let tag = ComicTagReference(title: trimmed, query: trimmed, platform: platform, urlString: nil)
             return try await searchHtManga(tag: tag, page: page)
@@ -442,10 +549,32 @@ struct ComicContentService: Sendable {
     }
 
     func prefetchImages(urlStrings: [String]) async {
-        for urlString in urlStrings {
-            guard !Task.isCancelled, let url = URL.picaxResolved(from: urlString) else { continue }
-            guard url.picaxLocalFileURL == nil else { continue }
-            _ = try? await ImageCacheService.prefetchImageData(for: url)
+        let urls = urlStrings.compactMap { urlString -> URL? in
+            guard let url = URL.picaxResolved(from: urlString), url.picaxLocalFileURL == nil else { return nil }
+            return url
+        }
+        guard !urls.isEmpty else { return }
+
+        let maxConcurrent = 3
+        await withTaskGroup(of: Void.self) { group in
+            var nextIndex = 0
+            for _ in 0..<min(maxConcurrent, urls.count) {
+                let url = urls[nextIndex]
+                nextIndex += 1
+                group.addTask(priority: .utility) {
+                    guard !Task.isCancelled else { return }
+                    _ = try? await ImageCacheService.prefetchImageData(for: url)
+                }
+            }
+            while await group.next() != nil {
+                guard !Task.isCancelled, nextIndex < urls.count else { continue }
+                let url = urls[nextIndex]
+                nextIndex += 1
+                group.addTask(priority: .utility) {
+                    guard !Task.isCancelled else { return }
+                    _ = try? await ImageCacheService.prefetchImageData(for: url)
+                }
+            }
         }
     }
 
@@ -785,19 +914,25 @@ enum NhentaiTagNameCacheWarmupService {
     private nonisolated static let maxItemsPerBatch = 12
 
     nonisolated static func warm(items: [ComicListItem]) {
-        let candidates = reserveCandidates(from: items)
-        guard !candidates.isEmpty else { return }
+        let nhentaiItems = items.filter { $0.platform == .nhentai }
+        guard !nhentaiItems.isEmpty else { return }
 
         Task.detached(priority: .utility) {
+            let candidates = reserveCandidates(from: nhentaiItems)
+            guard !candidates.isEmpty else { return }
             defer { release(candidates) }
 
             guard let session = try? AppNetworkSettings.makeSession() else { return }
+            var collectedRecords: [StoredNhentaiTagName] = []
             for item in candidates {
                 if Task.isCancelled { break }
                 guard let itemRecords = try? await tagRecords(for: item, session: session) else {
                     continue
                 }
-                PicaXSQLiteStore.upsertNhentaiTagNames(itemRecords)
+                collectedRecords.append(contentsOf: itemRecords)
+            }
+            if !collectedRecords.isEmpty {
+                PicaXSQLiteStore.upsertNhentaiTagNames(collectedRecords)
             }
         }
     }
@@ -934,6 +1069,28 @@ extension Dictionary {
     }
 }
 
+nonisolated private final class CompiledRegexCache: @unchecked Sendable {
+    static let shared = CompiledRegexCache()
+
+    private let cache: NSCache<NSString, NSRegularExpression> = {
+        let cache = NSCache<NSString, NSRegularExpression>()
+        cache.countLimit = 128
+        return cache
+    }()
+
+    func regex(_ pattern: String, options: NSRegularExpression.Options) -> NSRegularExpression? {
+        let cacheKey = "\(options.rawValue):\(pattern)" as NSString
+        if let cached = cache.object(forKey: cacheKey) {
+            return cached
+        }
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else {
+            return nil
+        }
+        cache.setObject(regex, forKey: cacheKey)
+        return regex
+    }
+}
+
 extension String {
     nonisolated var urlEncoded: String {
         addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? self
@@ -949,8 +1106,22 @@ extension String {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private nonisolated static let htmlTagRegex = try? NSRegularExpression(pattern: #"<[^>]+>"#)
+
+    private nonisolated static func cachedRegex(
+        _ pattern: String,
+        options: NSRegularExpression.Options
+    ) -> NSRegularExpression? {
+        CompiledRegexCache.shared.regex(pattern, options: options)
+    }
+
     nonisolated var strippingHTML: String {
-        replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+        guard contains("<"), let htmlTagRegex = Self.htmlTagRegex else {
+            return trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let range = NSRange(startIndex..., in: self)
+        return htmlTagRegex
+            .stringByReplacingMatches(in: self, range: range, withTemplate: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -964,7 +1135,7 @@ extension String {
     }
 
     nonisolated func regexMatches(_ pattern: String, options: NSRegularExpression.Options = []) -> [String] {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return [] }
+        guard let regex = Self.cachedRegex(pattern, options: options) else { return [] }
         let range = NSRange(startIndex..., in: self)
         return regex.matches(in: self, range: range).compactMap { match in
             Range(match.range, in: self).map { String(self[$0]) }
@@ -972,7 +1143,7 @@ extension String {
     }
 
     nonisolated func firstRegexCapture(_ pattern: String, options: NSRegularExpression.Options = [.dotMatchesLineSeparators]) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return nil }
+        guard let regex = Self.cachedRegex(pattern, options: options) else { return nil }
         let range = NSRange(startIndex..., in: self)
         guard let match = regex.firstMatch(in: self, range: range), match.numberOfRanges > 1,
               let captureRange = Range(match.range(at: 1), in: self) else {
@@ -982,7 +1153,7 @@ extension String {
     }
 
     nonisolated func firstRegexCapturePair(_ pattern: String, options: NSRegularExpression.Options = [.dotMatchesLineSeparators]) -> (String, String)? {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return nil }
+        guard let regex = Self.cachedRegex(pattern, options: options) else { return nil }
         let range = NSRange(startIndex..., in: self)
         guard let match = regex.firstMatch(in: self, range: range), match.numberOfRanges > 2,
               let firstRange = Range(match.range(at: 1), in: self),

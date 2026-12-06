@@ -30,7 +30,7 @@ struct ComicListSettingsView: View {
     }
 
     var body: some View {
-        List {
+        PicaxGroupedList {
             Section {
                 Picker("布局", selection: $layoutMode) {
                     ForEach(ComicListLayoutMode.allCases) { mode in
@@ -111,7 +111,6 @@ struct ComicListSettingsView: View {
                 Text("已读隐藏阈值只对“隐藏已读内容”生效。开启后，普通漫画列表会隐藏符合条件的漫画；收藏夹、历史记录、已下载页面和稍后再读不受影响。")
             }
         }
-        .picaxInsetGroupedListStyle()
         .navigationTitle("漫画列表")
         .picaxHidesTabBar()
     }
@@ -157,7 +156,11 @@ struct ComicDetailSettingsView: View {
             } header: {
                 Text("内容顺序")
             } footer: {
+                #if os(iOS)
                 Text("点按编辑后拖动项目调整详情页内容显示顺序。章节需要开启单独分区后才会显示在此顺序中。")
+                #else
+                Text("拖动项目调整详情页内容显示顺序。章节需要开启单独分区后才会显示在此顺序中。")
+                #endif
             }
         }
         .picaxInsetGroupedListStyle()
@@ -169,7 +172,9 @@ struct ComicDetailSettingsView: View {
         }
         #endif
         .onAppear(perform: loadContentOrder)
-        .onChange(of: contentOrderRaw, perform: updateContentOrder)
+        .picaxOnChange(of: contentOrderRaw) { _, newValue in
+            updateContentOrder(from: newValue)
+        }
     }
 
     private func moveContentSections(from source: IndexSet, to destination: Int) {

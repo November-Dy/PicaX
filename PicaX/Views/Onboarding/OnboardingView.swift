@@ -13,6 +13,11 @@ struct OnboardingView: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
+                #if os(macOS)
+                if pages.indices.contains(selection) {
+                    OnboardingPageView(page: pages[selection])
+                }
+                #else
                 OnboardingTopBar(
                     canGoBack: selection > 0,
                     back: {
@@ -29,6 +34,7 @@ struct OnboardingView: View {
                     }
                 }
                 .picaxPageTabViewStyle()
+                #endif
             }
 
             VStack {
@@ -44,6 +50,7 @@ struct OnboardingView: View {
         .sheet(item: $legalConfirmationStep) { step in
             OnboardingLegalConfirmationView(initialStep: step)
         }
+        .picaxMacWindowMinSize(width: 680, height: 540)
         .onAppear {
             guard appSettings.hasAcceptedTerms,
                   !appSettings.hasAcceptedDisclaimer else {
@@ -80,7 +87,17 @@ private struct OnboardingPage: Identifiable {
             title: "PicaX",
             subtitle: "把阅读、收藏和发现放在一个更顺手的阅读入口里。",
             features: [
-                OnboardingFeature(icon: "books.vertical", title: "原生界面", message: "专为 iOS 开发，适配 iOS26+ 液态玻璃"),
+                OnboardingFeature(
+                    icon: "books.vertical",
+                    title: "原生界面",
+                    message: {
+                        #if os(macOS)
+                        return "专为 Apple 平台原生开发，支持 macOS 侧边栏、多窗口阅读与液态玻璃"
+                        #else
+                        return "专为 iOS 开发，适配 iOS26+ 液态玻璃"
+                        #endif
+                    }()
+                ),
                 OnboardingFeature(icon: "network", title: "第三方内容", message: "应用仅提供客户端功能，漫画、图片等内容来自所连接的第三方平台")
             ],
             footnote: "接下来需要确认用户协议与免责声明"
@@ -159,8 +176,8 @@ private struct OnboardingPageView: View {
                 }
                 .padding(.horizontal, 34)
                 .padding(.bottom, 128)
-                .frame(minHeight: proxy.size.height, alignment: .topLeading)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .frame(maxWidth: 520, minHeight: proxy.size.height, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .top)
             }
         }
     }
@@ -216,6 +233,33 @@ private struct OnboardingBottomBar: View {
     let secondaryAction: (() -> Void)?
 
     var body: some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 12) {
+                if let secondaryTitle, let secondaryAction {
+                    Button(secondaryTitle, action: secondaryAction)
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                }
+
+                Spacer()
+
+                Button(action: primaryAction) {
+                    Text(primaryTitle)
+                        .frame(minWidth: 112)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+            }
+            .frame(maxWidth: 520)
+            .padding(.horizontal, 34)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity)
+            .background(.bar)
+        }
+        #else
         VStack(spacing: 13) {
             Button(action: primaryAction) {
                 Text(primaryTitle)
@@ -247,6 +291,7 @@ private struct OnboardingBottomBar: View {
                 .glassPlainIfAvailable()
             }
         }
+        .frame(maxWidth: 520)
         .padding(.horizontal, 34)
         .padding(.top, 18)
         .padding(.bottom, 18)
@@ -259,6 +304,7 @@ private struct OnboardingBottomBar: View {
             )
             .ignoresSafeArea()
         }
+        #endif
     }
 }
 

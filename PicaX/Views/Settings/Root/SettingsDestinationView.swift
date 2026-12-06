@@ -36,8 +36,14 @@ struct SettingsDestinationView: View {
             AppDisplaySettingsView()
         case .appBehavior:
             AppBehaviorSettingsView()
+        #if os(iOS)
         case .watchConnectivity:
             WatchConnectivitySettingsView()
+        #endif
+        #if os(macOS)
+        case .macOS:
+            MacOSPreferencesSettingsView()
+        #endif
         case .network:
             NetworkSettingsView()
         case .about:

@@ -16,7 +16,12 @@ enum SettingsRoute: String, CaseIterable, Hashable, Identifiable {
     case backup
     case appDisplay
     case appBehavior
+    #if os(iOS)
     case watchConnectivity
+    #endif
+    #if os(macOS)
+    case macOS
+    #endif
     case network
     case about
 
@@ -54,8 +59,14 @@ enum SettingsRoute: String, CaseIterable, Hashable, Identifiable {
             "显示"
         case .appBehavior:
             "App 行为"
+        #if os(iOS)
         case .watchConnectivity:
             "Watch 互联"
+        #endif
+        #if os(macOS)
+        case .macOS:
+            "macOS 专属"
+        #endif
         case .network:
             "网络与代理"
         case .about:
@@ -95,8 +106,14 @@ enum SettingsRoute: String, CaseIterable, Hashable, Identifiable {
             "paintbrush"
         case .appBehavior:
             "gearshape"
+        #if os(iOS)
         case .watchConnectivity:
             "applewatch"
+        #endif
+        #if os(macOS)
+        case .macOS:
+            "macwindow"
+        #endif
         case .network:
             "network"
         case .about:
@@ -122,7 +139,7 @@ enum SettingsRoute: String, CaseIterable, Hashable, Identifiable {
     private var searchKeywords: [String] {
         switch self {
         case .platformAccounts:
-            ComicPlatform.onlinePlatforms.map(\.title) + ["登录", "账号", "Cookie", "平台登录与账号管理"]
+            ComicPlatform.onlinePlatforms.map(\.title) + ["登录", "账号", "Cookie", "Cookies", "Cookie 登录", "ExHentai", "igneous", "平台登录与账号管理"]
         case .home:
             ["阅读历史", "稍后再读", "追更", "阅读时长", "下载", "折叠", "卡片", "排序", "入口显示"]
         case .explore:
@@ -132,11 +149,11 @@ enum SettingsRoute: String, CaseIterable, Hashable, Identifiable {
         case .comicList:
             ["布局", "瀑布流", "已读隐藏", "稍后再读", "阅读进度", "收藏状态", "标签", "热度", "漫画名称", "标题相似度", "跨平台阅读记录"]
         case .comicDetail:
-            ["封面颜色", "章节排序", "章节分区", "内容顺序"]
+            ["封面颜色", "章节排序", "章节分区", "内容顺序", "折叠屏", "分栏", "双栏", "iPhone Duo"]
         case .reader:
-            ["自动翻页", "持续滚动", "点按翻页", "缩放", "预加载", "下一章", "浮动按钮", "状态栏", "页码", "亮度", "深色模式"]
+            ["自动翻页", "持续滚动", "点按翻页", "缩放", "预加载", "下一章", "浮动按钮", "状态栏", "页码", "亮度", "深色模式", "背景", "护眼", "屏幕常亮", "常亮", "滑块", "滚动隐藏", "双页", "跨页", "折叠屏", "iPhone Duo", "折痕", "竖向工具栏", "宽屏"]
         case .downloads:
-            ["评论", "并发", "线程", "限速", "队列", "ZIP", "导出", "文件名", "章节屏蔽", "通知", "灵动岛"]
+            ["评论", "并发", "线程", "限速", "队列", "ZIP", "PDF", "导出", "文件名", "章节屏蔽", "通知", "灵动岛"]
         case .history:
             ["阅读进度", "记录", "清空"]
         case .readingDuration:
@@ -144,15 +161,21 @@ enum SettingsRoute: String, CaseIterable, Hashable, Identifiable {
         case .blockingKeywords:
             ["屏蔽", "黑名单", "关键词", "标签", "JM"]
         case .storage:
-            ["缓存", "图片缓存", "详情缓存", "空间", "清空缓存", "下载文件"]
+            ["缓存", "图片缓存", "内存缓存", "详情缓存", "空间", "清空缓存", "下载文件"]
         case .backup:
             ["WebDAV", "同步", "恢复", "导出", "导入", "备份文件"]
         case .appDisplay:
-            ["深色", "浅色", "动画", "平滑过渡", "缩放"]
+            ["深色", "浅色", "动画", "平滑过渡", "缩放", "折叠屏", "iPhone Duo", "Duo", "大屏", "双栏", "侧边栏", "竖向"]
         case .appBehavior:
-            ["剪贴板", "启动", "更新", "敏感", "隐私", "截图", "录屏", "封面"]
+            ["剪贴板", "启动", "启动页", "默认标签", "更新", "敏感", "隐私", "截图", "录屏", "封面", "应用锁", "Face ID", "Touch ID", "密码", "触感"]
+        #if os(iOS)
         case .watchConnectivity:
             ["Watch", "Apple Watch", "手表", "同步", "阅读记录", "本地收藏", "稍后再读"]
+        #endif
+        #if os(macOS)
+        case .macOS:
+            ["macOS", "Mac", "桌面", "侧边栏", "独立窗口", "多窗口", "置顶", "快捷键", "菜单栏", "程序坞", "Dock", "角标", "访达", "Finder", "拖放", "滚轮", "缩放", "常亮"]
+        #endif
         case .network:
             ["代理", "内置代理", "Proxy", "Clash", "YAML", "订阅", "节点", "SOCKS5", "Shadowsocks", "VMess", "Trojan", "主机", "端口", "连接", "重试"]
         case .about:

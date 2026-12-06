@@ -1,4 +1,4 @@
-#if os(iOS)
+#if os(iOS) || os(macOS)
 import Combine
 import LocalAuthentication
 import SwiftUI
@@ -13,9 +13,15 @@ final class AppLockService: ObservableObject {
     @Published private(set) var isLocked: Bool
     @Published private(set) var isAuthenticating = false
     @Published private(set) var errorMessage: String?
+    #if os(macOS)
+    @Published private(set) var isObscured = false
+    private var backgroundDate: Date?
+    private var phase: ScenePhase = .inactive
+    #else
     private var backgroundDates: [UUID: Date] = [:]
-    private var context: LAContext?
     private var authenticationSceneID: UUID?
+    #endif
+    private var context: LAContext?
 
     private init() {
         let enabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
@@ -23,6 +29,59 @@ final class AppLockService: ObservableObject {
         isLocked = enabled
     }
 
+    #if os(macOS)
+    var shieldsContent: Bool { isEnabled && (isLocked || isObscured) }
+
+    func scenePhaseChanged(_ phase: ScenePhase) {
+        self.phase = phase
+        guard isEnabled else { return }
+        switch phase {
+        case .inactive:
+            isObscured = true
+            if backgroundDate == nil { backgroundDate = Date() }
+        case .background:
+            isObscured = true
+            if backgroundDate == nil { backgroundDate = Date() }
+            context?.invalidate()
+        case .active:
+            if let backgroundDate {
+                let timeout = max(UserDefaults.standard.double(forKey: Self.timeoutKey), 0)
+                if Date().timeIntervalSince(backgroundDate) >= timeout { isLocked = true }
+            }
+            backgroundDate = nil
+            isObscured = false
+        @unknown default: break
+        }
+    }
+
+    func applicationDidResignActive() {
+        scenePhaseChanged(.inactive)
+    }
+
+    func applicationDidBecomeActive() {
+        scenePhaseChanged(.active)
+    }
+
+    func unlock() async {
+        guard isLocked, phase == .active else { return }
+        if await authenticate(reason: "解锁 PicaX 以查看内容", sceneID: nil), phase != .background {
+            isLocked = false
+        }
+    }
+
+    func setEnabled(_ enabled: Bool) async {
+        guard enabled != isEnabled else { return }
+        guard await authenticate(
+            reason: enabled ? "验证身份以启用 PicaX 应用锁" : "验证身份以关闭 PicaX 应用锁",
+            sceneID: nil
+        ) else { return }
+        UserDefaults.standard.set(enabled, forKey: Self.enabledKey)
+        isEnabled = enabled
+        isLocked = false
+        isObscured = false
+        backgroundDate = nil
+    }
+    #else
     func scenePhaseChanged(_ phase: ScenePhase, sceneID: UUID) {
         switch phase {
         case .inactive:
@@ -39,7 +98,6 @@ final class AppLockService: ObservableObject {
                 if Date().timeIntervalSince(backgroundDate) >= timeout { isLocked = true }
             }
             backgroundDates[sceneID] = nil
-            // Cancellation leaves the unlock button available without prompting in a loop.
         @unknown default: break
         }
     }
@@ -69,6 +127,7 @@ final class AppLockService: ObservableObject {
         isLocked = false
         backgroundDates.removeAll()
     }
+    #endif
 
     func lockNow() {
         guard isEnabled else { return }
@@ -76,7 +135,7 @@ final class AppLockService: ObservableObject {
         errorMessage = nil
     }
 
-    private func authenticate(reason: String, sceneID: UUID) async -> Bool {
+    private func authenticate(reason: String, sceneID: UUID?) async -> Bool {
         guard !isAuthenticating else { return false }
         errorMessage = nil
         let context = LAContext()
@@ -86,11 +145,15 @@ final class AppLockService: ObservableObject {
             return false
         }
         self.context = context
+        #if os(iOS)
         authenticationSceneID = sceneID
+        #endif
         isAuthenticating = true
         defer {
             isAuthenticating = false
+            #if os(iOS)
             authenticationSceneID = nil
+            #endif
             self.context = nil
         }
         do {

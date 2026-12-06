@@ -51,7 +51,7 @@ struct AboutSettingsView: View {
     }
 
     var body: some View {
-        List {
+        PicaxGroupedList {
             Section("应用") {
                 SettingsValueRow(title: "名称", value: displayName)
                 SettingsValueRow(title: "版本", value: appVersion)
@@ -133,12 +133,33 @@ struct AboutSettingsView: View {
                 }
             }
         }
-        .picaxInsetGroupedListStyle()
         .navigationTitle("关于 PicaX")
         .picaxHidesTabBar()
-        .alert(item: $updateAlert) { alert in
-            updateAlert(for: alert)
+        .alert(
+            updateAlert?.title ?? "",
+            isPresented: updateAlertBinding,
+            presenting: updateAlert
+        ) { alert in
+            if let releaseURL = alert.releaseURL {
+                Button("打开发布页") {
+                    openURL(releaseURL)
+                }
+            }
+            Button("好", role: .cancel) {}
+        } message: { alert in
+            Text(alert.message)
         }
+    }
+
+    private var updateAlertBinding: Binding<Bool> {
+        Binding(
+            get: { updateAlert != nil },
+            set: { isPresented in
+                if !isPresented {
+                    updateAlert = nil
+                }
+            }
+        )
     }
 
     private func buildEnvironmentValue(
@@ -155,25 +176,6 @@ struct AboutSettingsView: View {
         Task {
             await checkForUpdates()
         }
-    }
-
-    private func updateAlert(for alert: AppUpdateAlert) -> Alert {
-        if let releaseURL = alert.releaseURL {
-            return Alert(
-                title: Text(alert.title),
-                message: Text(alert.message),
-                primaryButton: .default(Text("打开发布页")) {
-                    openURL(releaseURL)
-                },
-                secondaryButton: .cancel(Text("好"))
-            )
-        }
-
-        return Alert(
-            title: Text(alert.title),
-            message: Text(alert.message),
-            dismissButton: .default(Text("好"))
-        )
     }
 
     @MainActor

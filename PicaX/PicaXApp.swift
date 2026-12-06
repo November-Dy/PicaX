@@ -22,6 +22,11 @@ struct PicaXApp: App {
     @StateObject private var searchHistoryService = SearchHistoryService()
     @StateObject private var followUpdatesService = FollowUpdatesService()
     @StateObject private var webDAVSyncService = WebDAVSyncService()
+    #if os(macOS)
+    @StateObject private var macOSRouter = MacOSAppRouter()
+    @AppStorage(AppAppearanceSettingsKey.colorScheme) private var macOSColorSchemeRaw = AppAppearanceMode.system.rawValue
+    #endif
+    @State private var hasCompletedInitialStartupSync = false
     #if os(iOS)
     @StateObject private var phoneWatchAccountSyncService = PhoneWatchAccountSyncService()
     @AppStorage(WatchConnectivitySettingsKey.syncsReadingHistory) private var syncsReadingHistory = true
@@ -44,10 +49,79 @@ struct PicaXApp: App {
     }
 
     var body: some Scene {
+        #if os(macOS)
+        WindowGroup("PicaX") {
+            rootContent
+        }
+        .defaultSize(width: 1180, height: 780)
+        .commands {
+            MacOSMenuCommands(
+                router: macOSRouter,
+                downloadService: downloadService,
+                appLock: AppLockService.shared
+            )
+        }
+
+        WindowGroup("阅读器", id: MacOSWindowID.reader, for: UUID.self) { $windowID in
+            if let windowID {
+                applySharedEnvironments(to: MacOSReaderWindowView(windowID: windowID))
+                    .picaxAppLockProtection()
+            } else {
+                ContentUnavailableView(
+                    "阅读会话已结束",
+                    systemImage: "book.closed"
+                )
+            }
+        }
+        .defaultSize(width: 1080, height: 820)
+
+        WindowGroup("漫画详情", id: MacOSWindowID.comicDetail, for: UUID.self) { $windowID in
+            if let windowID {
+                applySharedEnvironments(to: MacOSDetailWindowView(windowID: windowID))
+                    .picaxAppLockProtection()
+            } else {
+                ContentUnavailableView(
+                    "详情窗口已过期",
+                    systemImage: "book.closed"
+                )
+            }
+        }
+        .defaultSize(width: 960, height: 740)
+
+        Settings {
+            applySharedEnvironments(to: MacOSSettingsView())
+        }
+        #else
         WindowGroup {
             rootContent
         }
+        #endif
     }
+
+    #if os(macOS)
+    private var macOSAppearanceMode: AppAppearanceMode {
+        AppAppearanceMode(rawValue: macOSColorSchemeRaw) ?? .system
+    }
+
+    @ViewBuilder
+    private func applySharedEnvironments<Content: View>(to view: Content) -> some View {
+        view
+            .environmentObject(appSettings)
+            .environmentObject(releaseNotes)
+            .environmentObject(platformAccountService)
+            .environmentObject(readingHistoryService)
+            .environmentObject(readLaterService)
+            .environmentObject(readingDurationService)
+            .environmentObject(downloadService)
+            .environmentObject(downloadService.taskStore)
+            .environmentObject(blockingKeywordService)
+            .environmentObject(searchHistoryService)
+            .environmentObject(followUpdatesService)
+            .environmentObject(webDAVSyncService)
+            .environmentObject(macOSRouter)
+            .preferredColorScheme(macOSAppearanceMode.colorScheme)
+    }
+    #endif
 
     @ViewBuilder
     private var rootContent: some View {
@@ -79,14 +153,17 @@ struct PicaXApp: App {
                     }
                     followUpdatesService.checkAutomaticallyIfNeeded()
                     await webDAVSyncService.synchronizeAutomaticallyIfNeeded()
+                    hasCompletedInitialStartupSync = true
                 }
                 .onChange(of: scenePhase) { newValue in
                     switch newValue {
                     case .active:
                         downloadService.applicationDidBecomeActive()
-                        followUpdatesService.checkAutomaticallyIfNeeded()
-                        Task {
-                            await webDAVSyncService.synchronizeAutomaticallyIfNeeded()
+                        if hasCompletedInitialStartupSync {
+                            followUpdatesService.checkAutomaticallyIfNeeded()
+                            Task {
+                                await webDAVSyncService.synchronizeAutomaticallyIfNeeded()
+                            }
                         }
                     case .background:
                         downloadService.applicationDidEnterBackground()
@@ -98,6 +175,9 @@ struct PicaXApp: App {
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .picaxLocalFavoritesDidChange)) { _ in
                     followUpdatesService.reload()
+                    #if os(iOS)
+                    syncAccountsToWatch()
+                    #endif
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .picaxPlatformAccountsDidChange)) { _ in
                     platformAccountService.reloadFromDefaults()
@@ -108,20 +188,22 @@ struct PicaXApp: App {
 
         #if os(iOS)
         baseContent
+            .environmentObject(phoneWatchAccountSyncService)
             .picaxAppLockProtection()
             .onAppear(perform: syncAccountsToWatch)
             .onChange(of: platformAccountService.accounts) { _ in
                 syncAccountsToWatch()
             }
-            .onReceive(NotificationCenter.default.publisher(for: .picaxLocalFavoritesDidChange)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: .picaxReadLaterDidChange)) { notification in
+                if notification.object as AnyObject? !== readLaterService {
+                    readLaterService.reloadFromDefaults()
+                }
                 syncAccountsToWatch()
             }
-            .onReceive(NotificationCenter.default.publisher(for: .picaxReadLaterDidChange)) { _ in
-                readLaterService.reloadFromDefaults()
-                syncAccountsToWatch()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .picaxReadingHistoryDidChange)) { _ in
-                readingHistoryService.reloadFromDefaults()
+            .onReceive(NotificationCenter.default.publisher(for: .picaxReadingHistoryDidChange)) { notification in
+                if notification.object as AnyObject? !== readingHistoryService {
+                    readingHistoryService.reloadFromDefaults()
+                }
                 syncAccountsToWatch()
             }
             .onChange(of: syncsLocalFavorites) { _ in
@@ -133,6 +215,11 @@ struct PicaXApp: App {
             .onChange(of: syncsReadingHistory) { _ in
                 syncAccountsToWatch()
             }
+        #elseif os(macOS)
+        baseContent
+            .environmentObject(macOSRouter)
+            .picaxAppLockProtection()
+            .onAppear { AppLockService.shared.applicationDidBecomeActive() }
         #else
         baseContent
         #endif
