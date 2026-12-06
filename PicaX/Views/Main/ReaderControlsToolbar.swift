@@ -199,6 +199,10 @@ private struct ReaderWindowBottomInsetBridge: UIViewControllerRepresentable {
         controller.publishBottomInset()
     }
 
+    static func dismantleUIViewController(_ controller: Controller, coordinator: Void) {
+        controller.restoreBottomSafeArea()
+    }
+
     final class Controller: UIViewController {
         var bottomInset: Binding<CGFloat>
 
@@ -236,6 +240,7 @@ private struct ReaderWindowBottomInsetBridge: UIViewControllerRepresentable {
             // may live at the top or in a sidebar. Prefer the smaller positive inset.
             let tabBarInset = tabBarController?.tabBar.safeAreaInsets.bottom ?? 0
             let windowInset = view.window?.safeAreaInsets.bottom ?? 0
+            reconcileHiddenTabBarInset(windowInset: windowInset)
             let value: CGFloat
             if tabBarInset > 0, windowInset > 0 {
                 value = min(tabBarInset, windowInset)
@@ -246,7 +251,19 @@ private struct ReaderWindowBottomInsetBridge: UIViewControllerRepresentable {
             DispatchQueue.main.async {
                 self.bottomInset.wrappedValue = value
             }
+        private func reconcileHiddenTabBarInset(windowInset: CGFloat) {
+            guard let top = navigationController?.topViewController else { return }
+            let currentAdditionalInset = top.additionalSafeAreaInsets.bottom
+            let baseInset = top.view.safeAreaInsets.bottom - currentAdditionalInset
+            let hiddenTabBarContribution = max(baseInset - windowInset, 0)
+            let desiredAdditionalInset = -hiddenTabBarContribution
+            if abs(currentAdditionalInset - desiredAdditionalInset) > 0.5 {
+                top.additionalSafeAreaInsets.bottom = desiredAdditionalInset
+            }
+        }
+
+        func restoreBottomSafeArea() {
+            navigationController?.topViewController?.additionalSafeAreaInsets.bottom = 0
         }
     }
 }
-#endif
