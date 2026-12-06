@@ -65,7 +65,7 @@ struct ReaderControlsToolbar: ViewModifier {
         let contentBottomInset = windowBottomInset + (isVisible ? controlsHeight : 0)
         return content
             .background(ReaderWindowBottomInsetBridge(bottomInset: $windowBottomInset))
-            .toolbar(.hidden, for: .bottomBar)
+            .modifier(ReaderBottomBarHider())
             .padding(.bottom, contentBottomInset)
             .ignoresSafeArea(edges: .bottom)
             .overlay(alignment: .bottom) {
@@ -172,6 +172,17 @@ private struct ReaderBottomControlButtonStyle: ButtonStyle {
             .frame(minWidth: 32, minHeight: 38)
             .contentShape(Rectangle())
             .opacity(isEnabled ? (configuration.isPressed ? 0.55 : 1) : 0.35)
+    }
+}
+
+private struct ReaderBottomBarHider: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content.toolbar(.hidden, for: .bottomBar)
+        } else {
+            content
+        }
     }
 }
 
