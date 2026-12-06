@@ -148,42 +148,61 @@ private struct ReaderBottomControlButtonStyle: ButtonStyle {
 }
 
 #if os(iOS)
-private struct ReaderWindowBottomInsetBridge: UIViewRepresentable {
+private struct ReaderWindowBottomInsetBridge: UIViewControllerRepresentable {
     @Binding var bottomInset: CGFloat
 
-    func makeUIView(context: Context) -> AnchorView {
-        AnchorView(bottomInset: $bottomInset)
+    func makeUIViewController(context: Context) -> Controller {
+        Controller(bottomInset: $bottomInset)
     }
 
-    func updateUIView(_ view: AnchorView, context: Context) {
-        view.bottomInset = $bottomInset
-        view.publishBottomInset()
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.bottomInset = $bottomInset
+        controller.publishBottomInset()
     }
 
-    final class AnchorView: UIView {
+    final class Controller: UIViewController {
         var bottomInset: Binding<CGFloat>
 
         init(bottomInset: Binding<CGFloat>) {
             self.bottomInset = bottomInset
-            super.init(frame: .zero)
-            isUserInteractionEnabled = false
+            super.init(nibName: nil, bundle: nil)
         }
 
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
+        override func loadView() {
+            view = UIView()
+            view.isHidden = true
+            view.isUserInteractionEnabled = false
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
             publishBottomInset()
         }
 
-        override func safeAreaInsetsDidChange() {
-            super.safeAreaInsetsDidChange()
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            publishBottomInset()
+        }
+
+        override func viewSafeAreaInsetsDidChange() {
+            super.viewSafeAreaInsetsDidChange()
             publishBottomInset()
         }
 
         func publishBottomInset() {
-            let value = window?.safeAreaInsets.bottom ?? 0
+            // A window can initially include a hidden tab bar, while iPad tab bars
+            // may live at the top or in a sidebar. Prefer the smaller positive inset.
+            let tabBarInset = tabBarController?.tabBar.safeAreaInsets.bottom ?? 0
+            let windowInset = view.window?.safeAreaInsets.bottom ?? 0
+            let value: CGFloat
+            if tabBarInset > 0, windowInset > 0 {
+                value = min(tabBarInset, windowInset)
+            } else {
+                value = max(tabBarInset, windowInset)
+            }
             guard abs(bottomInset.wrappedValue - value) > 0.5 else { return }
             DispatchQueue.main.async {
                 self.bottomInset.wrappedValue = value
