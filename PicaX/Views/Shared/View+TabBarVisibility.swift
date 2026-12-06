@@ -9,10 +9,7 @@ extension View {
     func picaxHidesTabBar(_ hidden: Bool = true) -> some View {
         #if os(iOS)
         if hidden {
-            if #available(iOS 18.0, *) {
-                // Let UIKit own both visibility and safe-area reconciliation on modern Tab layouts.
-                background(PicaxTabBarVisibilityBridge(hidden: true))
-            } else if #available(iOS 17.0, *) {
+            if #available(iOS 17.0, *) {
                 toolbar(.hidden, for: .tabBar)
                     .background(PicaxTabBarVisibilityBridge(hidden: true))
             } else {

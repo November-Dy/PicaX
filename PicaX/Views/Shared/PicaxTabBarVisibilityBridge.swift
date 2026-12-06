@@ -74,6 +74,9 @@ struct PicaxTabBarVisibilityBridge: UIViewControllerRepresentable {
             guard ancestor === top else { return }
             // A root retained underneath a pushed page must not restore the bar.
             guard hidden || navigationController.viewControllers.count == 1 else { return }
+            if top.hidesBottomBarWhenPushed != hidden {
+                top.hidesBottomBarWhenPushed = hidden
+            }
             if #available(iOS 18.0, *) {
                 tabBarController.setTabBarHidden(hidden, animated: false)
             } else {
