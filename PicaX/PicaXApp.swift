@@ -24,6 +24,7 @@ struct PicaXApp: App {
     @StateObject private var webDAVSyncService = WebDAVSyncService()
     #if os(macOS)
     @StateObject private var macOSRouter = MacOSAppRouter()
+    @StateObject private var macOSAppLockLifecycle = MacOSAppLockLifecycleController()
     @AppStorage(AppAppearanceSettingsKey.colorScheme) private var macOSColorSchemeRaw = AppAppearanceMode.system.rawValue
     #endif
     @State private var hasCompletedInitialStartupSync = false
@@ -90,6 +91,7 @@ struct PicaXApp: App {
 
         Settings {
             applySharedEnvironments(to: MacOSSettingsView())
+                .picaxAppLockProtection()
         }
         #else
         WindowGroup {

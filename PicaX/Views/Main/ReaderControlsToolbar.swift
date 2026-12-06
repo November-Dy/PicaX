@@ -32,6 +32,7 @@ struct ReaderControlsToolbar: ViewModifier {
                 }
                 .picaxToolbarVerticalCompressionBehavior(.prefersToolbarItems)
                 .picaxToolbarVerticalBehavior(allowsVerticalBar: true)
+                .padding(.bottom, isVisible ? 50 : 0)
         } else {
             bottomReaderControls(content: content)
         }

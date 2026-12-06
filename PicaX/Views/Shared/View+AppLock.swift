@@ -213,6 +213,25 @@ private struct AppLockScreen: View {
 #elseif os(macOS)
 import AppKit
 
+@MainActor
+final class MacOSAppLockLifecycleController: ObservableObject {
+    private var cancellables = Set<AnyCancellable>()
+
+    init() {
+        let center = NotificationCenter.default
+        center.publisher(for: NSApplication.didResignActiveNotification)
+            .sink { _ in
+                Task { @MainActor in AppLockService.shared.applicationDidResignActive() }
+            }
+            .store(in: &cancellables)
+        center.publisher(for: NSApplication.didBecomeActiveNotification)
+            .sink { _ in
+                Task { @MainActor in AppLockService.shared.applicationDidBecomeActive() }
+            }
+            .store(in: &cancellables)
+    }
+}
+
 private struct MacOSAppLockProtectionModifier: ViewModifier {
     @ObservedObject private var lock = AppLockService.shared
     @AppStorage(AppAppearanceSettingsKey.colorScheme) private var colorScheme = AppAppearanceMode.system.rawValue
@@ -222,20 +241,118 @@ private struct MacOSAppLockProtectionModifier: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content
-            .overlay {
-                if lock.shieldsContent {
-                    MacOSAppLockOverlay(lock: lock, appearanceMode: appearanceMode)
-                        .transition(.opacity)
+        content.background(MacOSAppLockWindowBridge(lock: lock, appearanceMode: appearanceMode))
+    }
+}
+
+private struct MacOSAppLockWindowBridge: NSViewRepresentable {
+    let lock: AppLockService
+    let appearanceMode: AppAppearanceMode
+
+    func makeNSView(context: Context) -> AnchorView { AnchorView(lock: lock) }
+    func updateNSView(_ view: AnchorView, context: Context) {
+        view.update(isPresented: lock.shieldsContent, appearanceMode: appearanceMode)
+    }
+    static func dismantleNSView(_ view: AnchorView, coordinator: Void) { view.tearDown() }
+
+    final class AnchorView: NSView {
+        private let lock: AppLockService
+        private var isPresented = false
+        private var appearanceMode: AppAppearanceMode = .system
+        private weak var hostWindow: NSWindow?
+        private var shieldPanel: NSPanel?
+        private var observers: [NSObjectProtocol] = []
+
+        init(lock: AppLockService) {
+            self.lock = lock
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            updateShield()
+        }
+
+        func update(isPresented: Bool, appearanceMode: AppAppearanceMode) {
+            self.isPresented = isPresented
+            self.appearanceMode = appearanceMode
+            updateShield()
+        }
+
+        func tearDown() {
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers.removeAll()
+            let wasKeyWindow = shieldPanel?.isKeyWindow == true
+            if let shieldPanel {
+                hostWindow?.removeChildWindow(shieldPanel)
+                shieldPanel.close()
+            }
+            shieldPanel = nil
+            if wasKeyWindow {
+                hostWindow?.makeKeyAndOrderFront(nil)
+            }
+        }
+
+        private func updateShield() {
+            guard let hostWindow = window else { tearDown(); return }
+            self.hostWindow = hostWindow
+            if isPresented {
+                if shieldPanel == nil {
+                    makeShieldPanel(for: hostWindow)
+                }
+                shieldPanel?.contentView = NSHostingView(
+                    rootView: MacOSAppLockOverlay(lock: lock, appearanceMode: appearanceMode)
+                )
+                shieldPanel?.frame = hostWindow.frame
+                if shieldPanel?.isVisible != true {
+                    if lock.isObscured {
+                        shieldPanel?.orderFront(nil)
+                    } else {
+                        shieldPanel?.makeKeyAndOrderFront(nil)
+                    }
+                }
+            } else {
+                let wasKeyWindow = shieldPanel?.isKeyWindow == true
+                shieldPanel?.orderOut(nil)
+                if wasKeyWindow {
+                    hostWindow.makeKeyAndOrderFront(nil)
                 }
             }
-            .animation(.easeInOut(duration: 0.18), value: lock.shieldsContent)
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-                lock.applicationDidResignActive()
+        }
+
+        private func makeShieldPanel(for hostWindow: NSWindow) {
+            let panel = NSPanel(
+                contentRect: hostWindow.frame,
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            panel.level = .modalPanel
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = false
+            panel.hidesOnDeactivate = false
+            panel.worksWhenModal = true
+            panel.isReleasedWhenClosed = false
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            panel.contentView = NSHostingView(
+                rootView: MacOSAppLockOverlay(lock: lock, appearanceMode: appearanceMode)
+            )
+            hostWindow.addChildWindow(panel, ordered: .above)
+            shieldPanel = panel
+
+            let center = NotificationCenter.default
+            for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+                let observer = center.addObserver(forName: name, object: hostWindow, queue: .main) { [weak self, weak panel] _ in
+                    guard let hostWindow = self?.hostWindow else { return }
+                    panel?.frame = hostWindow.frame
+                }
+                observers.append(observer)
             }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                lock.applicationDidBecomeActive()
-            }
+        }
     }
 }
 
