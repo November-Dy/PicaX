@@ -39,31 +39,27 @@ struct ReaderControlsToolbar: ViewModifier {
         if #available(iOS 27.0, *) {
             base
                 .toolbar {
-                    readingControls
-                    chapterControls.visibilityPriority(.high)
+                    allControls.visibilityPriority(.high)
                 }
                 .picaxToolbarVerticalCompressionBehavior(.prefersToolbarItems)
                 .picaxToolbarVerticalBehavior(allowsVerticalBar: allowsVerticalToolbar)
         } else {
             base.toolbar {
-                readingControls
-                chapterControls
+                allControls
             }
         }
         #elseif os(iOS)
         base.toolbar {
-            readingControls
-            chapterControls
+            allControls
         }
         #else
         content.toolbar {
-            readingControls
-            chapterControls
+            allControls
         }
         #endif
     }
 
-    private var readingControls: some ToolbarContent {
+    private var allControls: some ToolbarContent {
         ToolbarItemGroup(placement: controlsPlacement) {
             if isVisible {
                 Button(action: onToggleAutoPaging) {
@@ -85,13 +81,7 @@ struct ReaderControlsToolbar: ViewModifier {
                     }
                     .help("阅读列表")
                 }
-            }
-        }
-    }
 
-    private var chapterControls: some ToolbarContent {
-        ToolbarItemGroup(placement: controlsPlacement) {
-            if isVisible {
                 if showsReadingList {
                     Button(action: onMovePreviousBook) {
                         Label("上一本", systemImage: "backward.end")
