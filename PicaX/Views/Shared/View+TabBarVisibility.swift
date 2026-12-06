@@ -4,14 +4,39 @@ import SwiftUI
 import UIKit
 #endif
 
+private struct PicaxTabBarVisibilityActionKey: EnvironmentKey {
+    static let defaultValue: (UUID, Bool) -> Void = { _, _ in }
+}
+
+extension EnvironmentValues {
+    var picaxSetTabBarHidden: (UUID, Bool) -> Void {
+        get { self[PicaxTabBarVisibilityActionKey.self] }
+        set { self[PicaxTabBarVisibilityActionKey.self] = newValue }
+    }
+}
+
+private struct PicaxTabBarVisibilityModifier: ViewModifier {
+    @Environment(\.picaxSetTabBarHidden) private var setHidden
+    @State private var requestID = UUID()
+    let hidden: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { setHidden(requestID, hidden) }
+            .onDisappear { setHidden(requestID, false) }
+            .onChange(of: hidden) { newValue in
+                setHidden(requestID, newValue)
+            }
+    }
+}
+
 extension View {
     @ViewBuilder
     func picaxHidesTabBar(_ hidden: Bool = true) -> some View {
         #if os(iOS)
         if hidden {
             if #available(iOS 17.0, *) {
-                toolbar(.hidden, for: .tabBar)
-                    .background(PicaxTabBarVisibilityBridge(hidden: true))
+                modifier(PicaxTabBarVisibilityModifier(hidden: true))
             } else {
                 modifier(PicaxLegacyTabBarVisibilityModifier(hidden: true))
             }

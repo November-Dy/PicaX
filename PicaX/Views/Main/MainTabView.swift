@@ -9,6 +9,7 @@ struct MainTabView: View {
     @EnvironmentObject private var followUpdates: FollowUpdatesService
     @AppStorage(AppAppearanceSettingsKey.allowsAdaptiveVerticalBars) private var allowsAdaptiveVerticalBars = true
     @State private var selectedTab: Selection
+    @State private var hiddenTabBarRequests: Set<UUID> = []
 
     init() {
         let savedTabRaw = UserDefaults.standard.string(forKey: AppBehaviorSettingsKey.defaultLaunchTab) ?? ""
@@ -59,9 +60,12 @@ struct MainTabView: View {
         }
         .picaxToolbarVerticalCompressionBehavior(.prefersTabBar)
         .picaxToolbarVerticalBehavior(allowsVerticalBar: allowsAdaptiveVerticalBars)
+        .toolbar(hiddenTabBarRequests.isEmpty ? .visible : .hidden, for: .tabBar)
+        .environment(\.picaxSetTabBarHidden, updateTabBarHidden)
     }
     #endif
 
+    @ViewBuilder
     private var legacyTabView: some View {
         TabView(selection: $selectedTab) {
             ForEach(AppTab.allCases) { tab in
@@ -75,6 +79,20 @@ struct MainTabView: View {
                     .badge(tab == .home ? homeBadgeCount : 0)
                     .tag(Selection.app(tab))
             }
+        }
+        .environment(\.picaxSetTabBarHidden, updateTabBarHidden)
+        #if os(iOS)
+        if #available(iOS 17.0, *) {
+            toolbar(hiddenTabBarRequests.isEmpty ? .visible : .hidden, for: .tabBar)
+        }
+        #endif
+    }
+
+    private func updateTabBarHidden(requestID: UUID, hidden: Bool) {
+        if hidden {
+            hiddenTabBarRequests.insert(requestID)
+        } else {
+            hiddenTabBarRequests.remove(requestID)
         }
     }
 
