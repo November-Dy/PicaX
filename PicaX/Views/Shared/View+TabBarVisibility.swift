@@ -36,7 +36,8 @@ extension View {
         #if os(iOS)
         if hidden {
             if #available(iOS 17.0, *) {
-                modifier(PicaxTabBarVisibilityModifier(hidden: true))
+                toolbar(.hidden, for: .tabBar)
+                    .modifier(PicaxTabBarVisibilityModifier(hidden: true))
             } else {
                 modifier(PicaxLegacyTabBarVisibilityModifier(hidden: true))
             }
