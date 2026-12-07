@@ -74,6 +74,7 @@ struct DownloadedComicDetailPage: View {
 
             Section("信息") {
                 LabeledContent("来源", value: record.item.platformTitle)
+                ComicAuthorInfoLine(tags: authorReferences, color: record.item.accentColor, onSelect: openSearch)
                 if let pageText = record.item.pageText {
                     LabeledContent("页数", value: pageText)
                 }
@@ -142,6 +143,13 @@ struct DownloadedComicDetailPage: View {
 
     private var localDescription: String {
         localDetail?.description ?? record.item.subtitle
+    }
+
+    private var authorReferences: [ComicTagReference] {
+        ComicAuthorReferenceResolver.references(
+            item: localDetail?.item ?? record.item,
+            tagGroups: localTagGroups
+        )
     }
 
     private var localTagGroups: [ComicTagGroup] {

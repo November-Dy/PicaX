@@ -346,6 +346,7 @@ private struct ReadLaterDownloadSummary {
     var alreadyDownloadingBooks = 0
     var alreadyDownloadedBooks = 0
     var emptySelectionBooks = 0
+    var deletingBooks = 0
 
     mutating func record(_ result: DownloadEnqueueResult) {
         switch result {
@@ -357,6 +358,8 @@ private struct ReadLaterDownloadSummary {
             alreadyDownloadedBooks += 1
         case .emptySelection:
             emptySelectionBooks += 1
+        case .deletionInProgress:
+            deletingBooks += 1
         }
     }
 
@@ -374,6 +377,9 @@ private struct ReadLaterDownloadSummary {
         }
         if emptySelectionBooks > 0 {
             parts.append("\(emptySelectionBooks) 本没有可加入的章节。")
+        }
+        if deletingBooks > 0 {
+            parts.append("\(deletingBooks) 本正在删除分集，请稍后再试。")
         }
         if parts.isEmpty {
             parts.append(total > 0 ? "当前列表没有需要下载的章节。" : "稍后再读列表为空。")

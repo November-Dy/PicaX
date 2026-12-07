@@ -234,6 +234,7 @@ enum DownloadEnqueueResult: Equatable {
     case alreadyDownloading
     case alreadyDownloaded
     case emptySelection
+    case deletionInProgress
 
     var message: String {
         switch self {
@@ -246,6 +247,8 @@ enum DownloadEnqueueResult: Equatable {
             return "已下载"
         case .emptySelection:
             return "请选择要下载的章节"
+        case .deletionInProgress:
+            return "正在删除分集，请完成后再下载"
         }
     }
 }
@@ -268,6 +271,26 @@ struct DownloadArchiveExport {
 struct DownloadPDFExport {
     let fileURL: URL
     let fileName: String
+}
+
+enum DownloadedChapterRemovalError: LocalizedError, Equatable {
+    case chapterNotFound
+    case downloadTaskExists
+    case removalInProgress
+    case fileDeletionFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .chapterNotFound:
+            "未找到要删除的分集，请刷新后重试。"
+        case .downloadTaskExists:
+            "请先完成或移除这本漫画的下载任务，再删除分集。"
+        case .removalInProgress:
+            "这本漫画正在删除其他分集，请稍后再试。"
+        case .fileDeletionFailed(let message):
+            "无法删除分集文件，下载记录已保留。请重试。\n\(message)"
+        }
+    }
 }
 
 enum DownloadArchiveExportError: LocalizedError {
@@ -454,6 +477,7 @@ final class DownloadService: ObservableObject {
     private var workerTaskToken: UUID?
     private var activeChildTasks: [String: Task<Void, Never>] = [:]
     private var taskStructureCancellable: AnyCancellable?
+    private var chapterRemovalRecordIDs: Set<String> = []
     private var lastTaskProgressPublicationDates: [String: Date] = [:]
     private var lastProgressPresentationRefreshDate = Date.distantPast
     private var recordsByID: [String: DownloadRecord] = [:]
@@ -638,6 +662,9 @@ final class DownloadService: ObservableObject {
     }
 
     func enqueue(detail: ComicDetailInfo, chapterIndexes: [Int], downloadsComments: Bool = false) -> DownloadEnqueueResult {
+        guard !chapterRemovalRecordIDs.contains(downloadID(for: detail.item)) else {
+            return .deletionInProgress
+        }
         guard task(for: detail.item) == nil else {
             return .alreadyDownloading
         }
@@ -665,6 +692,9 @@ final class DownloadService: ObservableObject {
     }
 
     func enqueue(item: ComicListItem, downloadsComments: Bool = false) -> DownloadEnqueueResult {
+        guard !chapterRemovalRecordIDs.contains(downloadID(for: item)) else {
+            return .deletionInProgress
+        }
         guard task(for: item) == nil else {
             return .alreadyDownloading
         }
@@ -695,6 +725,9 @@ final class DownloadService: ObservableObject {
 
         let results = items.map { item -> DownloadEnqueueResult in
             let id = downloadID(for: item)
+            guard !chapterRemovalRecordIDs.contains(id) else {
+                return .deletionInProgress
+            }
             guard !taskIDs.contains(id) else {
                 return .alreadyDownloading
             }
@@ -845,6 +878,82 @@ final class DownloadService: ObservableObject {
         records.removeAll { $0.id == record.id }
         PicaXSQLiteStore.deleteDownloadRecord(id: record.id)
         Self.removeDownloadDirectories([directoryURL].compactMap { $0 })
+    }
+
+    func removeDownloadedChapter(recordID: String, chapterIndex: Int) async throws {
+        guard !chapterRemovalRecordIDs.contains(recordID) else {
+            throw DownloadedChapterRemovalError.removalInProgress
+        }
+        chapterRemovalRecordIDs.insert(recordID)
+        defer { chapterRemovalRecordIDs.remove(recordID) }
+
+        try await DownloadFileMutationCoordinator.shared.withExclusiveAccess {
+            guard let record = records.first(where: { $0.id == recordID }) else {
+                throw DownloadedChapterRemovalError.chapterNotFound
+            }
+            let chapter = try Self.chapterForRemoval(
+                in: record,
+                chapterIndex: chapterIndex,
+                hasDownloadTask: task(for: record.item) != nil
+            )
+            let removesWholeComic = record.chapters.count == 1
+            let directoryURL = removesWholeComic
+                ? comicDirectoryURLIfAvailable(for: record.item)
+                : try Self.chapterDirectoryURL(item: record.item, chapter: chapter.chapter, index: chapter.index)
+
+            do {
+                try await Self.removeDownloadDirectoryAndWait(directoryURL)
+            } catch {
+                throw DownloadedChapterRemovalError.fileDeletionFailed(error.localizedDescription)
+            }
+
+            guard let latestRecord = records.first(where: { $0.id == recordID }) else {
+                throw DownloadedChapterRemovalError.chapterNotFound
+            }
+            _ = try Self.chapterForRemoval(
+                in: latestRecord,
+                chapterIndex: chapterIndex,
+                hasDownloadTask: task(for: latestRecord.item) != nil
+            )
+            guard let updatedRecord = Self.recordByRemovingChapter(chapterIndex, from: latestRecord) else {
+                records.removeAll { $0.id == recordID }
+                PicaXSQLiteStore.deleteDownloadRecord(id: recordID)
+                return
+            }
+
+            var nextRecords = records
+            nextRecords.removeAll { $0.id == recordID }
+            nextRecords.insert(updatedRecord, at: 0)
+            nextRecords.sort { $0.updatedAt > $1.updatedAt }
+            records = nextRecords
+            PicaXSQLiteStore.upsertDownloadRecord(updatedRecord)
+        }
+    }
+
+    nonisolated static func chapterForRemoval(
+        in record: DownloadRecord,
+        chapterIndex: Int,
+        hasDownloadTask: Bool
+    ) throws -> DownloadedChapterRecord {
+        guard !hasDownloadTask else {
+            throw DownloadedChapterRemovalError.downloadTaskExists
+        }
+        guard let chapter = record.chapters.first(where: { $0.index == chapterIndex }) else {
+            throw DownloadedChapterRemovalError.chapterNotFound
+        }
+        return chapter
+    }
+
+    nonisolated static func recordByRemovingChapter(
+        _ chapterIndex: Int,
+        from record: DownloadRecord,
+        updatedAt: Date = Date()
+    ) -> DownloadRecord? {
+        var updatedRecord = record
+        updatedRecord.chapters.removeAll { $0.index == chapterIndex }
+        updatedRecord.totalBytes = updatedRecord.chapters.reduce(0) { $0 + $1.bytes }
+        updatedRecord.updatedAt = updatedAt
+        return updatedRecord.chapters.isEmpty ? nil : updatedRecord
     }
 
     func removeRecords(withIDs ids: Set<String>) {
@@ -1409,6 +1518,7 @@ final class DownloadService: ObservableObject {
         coverFileName: String?
     ) {
         let id = downloadID(for: item)
+        guard !chapterRemovalRecordIDs.contains(id) else { return }
         var record = records.first { $0.id == id } ?? DownloadRecord(
             item: item,
             chapters: [],
@@ -1540,11 +1650,31 @@ final class DownloadService: ObservableObject {
             .appendingPathComponent("Downloads", isDirectory: true)
     }
 
+    private nonisolated static func removeDownloadDirectoryAndWait(_ directoryURL: URL?) async throws {
+        guard let directoryURL else { return }
+        let work = Task.detached(priority: .utility) {
+            try removeDownloadDirectoryIfPresent(at: directoryURL)
+        }
+        try await withTaskCancellationHandler {
+            try await work.value
+        } onCancel: {
+            work.cancel()
+        }
+    }
+
+    nonisolated static func removeDownloadDirectoryIfPresent(
+        at directoryURL: URL,
+        fileManager: FileManager = .default
+    ) throws {
+        guard fileManager.fileExists(atPath: directoryURL.path) else { return }
+        try fileManager.removeItem(at: directoryURL)
+    }
+
     private nonisolated static func removeDownloadDirectories(_ directoryURLs: [URL]) {
         guard !directoryURLs.isEmpty else { return }
         Task.detached(priority: .utility) {
             for directoryURL in directoryURLs {
-                try? FileManager.default.removeItem(at: directoryURL)
+                try? removeDownloadDirectoryIfPresent(at: directoryURL)
             }
         }
     }

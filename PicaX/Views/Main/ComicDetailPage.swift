@@ -678,8 +678,8 @@ private struct ComicDetailContent: View {
         case .information:
             Section("信息") {
                 ComicInfoLine(title: "来源", value: detail.item.platformTitle)
-                if let authorText = detail.selectableAuthorText {
-                    ComicInfoLine(title: "作者", value: authorText)
+                ComicAuthorInfoLine(tags: detail.authorReferences, color: detail.item.accentColor) { tag in
+                    selectedTag = tag
                 }
                 if let pageText = detail.item.pageText {
                     ComicInfoLine(title: "页数", value: pageText)

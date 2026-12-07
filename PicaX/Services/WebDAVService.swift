@@ -438,12 +438,6 @@ final class WebDAVSyncService: ObservableObject {
         defaults: UserDefaults = .standard
     ) async throws {
         let client = WebDAVClient(configuration: configuration)
-        var didImport = false
-        defer {
-            if didImport {
-                NotificationCenter.default.post(name: .picaxBackupDidImport, object: nil)
-            }
-        }
 
         for attempt in 0..<3 {
             let remote = try await client.downloadIfPresent(named: WebDAVSettingsKey.syncFileName)
@@ -458,10 +452,8 @@ final class WebDAVSyncService: ObservableObject {
                         filtered,
                         mode: .merge,
                         archiveData: remote.data,
-                        defaults: defaults,
-                        postsNotification: false
+                        defaults: defaults
                     )
-                    didImport = true
                 }
             }
 

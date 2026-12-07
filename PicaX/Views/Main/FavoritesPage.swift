@@ -969,6 +969,7 @@ private struct FavoriteDownloadAllSummary {
     var alreadyDownloadingBooks = 0
     var alreadyDownloadedBooks = 0
     var emptySelectionBooks = 0
+    var deletingBooks = 0
     var failedBooks = 0
     var firstFailureMessage: String?
 
@@ -983,6 +984,8 @@ private struct FavoriteDownloadAllSummary {
             alreadyDownloadedBooks += 1
         case .emptySelection:
             emptySelectionBooks += 1
+        case .deletionInProgress:
+            deletingBooks += 1
         }
     }
 
@@ -1021,6 +1024,9 @@ private struct FavoriteDownloadAllSummary {
         }
         if emptySelectionBooks > 0 {
             parts.append("\(emptySelectionBooks) 本没有可加入的章节。")
+        }
+        if deletingBooks > 0 {
+            parts.append("\(deletingBooks) 本正在删除分集，请稍后再试。")
         }
         if failedBooks > 0 {
             if let firstFailureMessage {

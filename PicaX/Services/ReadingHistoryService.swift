@@ -123,6 +123,7 @@ final class ReadingHistoryService: ObservableObject {
             defaults.set(200, forKey: Key.maxRecords)
         }
         records = PicaXSQLiteStore.loadReadingHistory()
+        rebuildIndexes()
     }
 
     func latest(limit: Int) -> [ReadingHistoryRecord] {
@@ -338,6 +339,7 @@ final class ReadLaterService: ObservableObject {
             defaults.set(300, forKey: Key.maxRecords)
         }
         records = PicaXSQLiteStore.loadReadLater()
+        rebuildIndexes()
     }
 
     func latest(limit: Int) -> [ReadLaterRecord] {

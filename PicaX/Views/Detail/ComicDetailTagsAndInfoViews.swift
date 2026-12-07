@@ -1,4 +1,9 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 struct ComicInfoLine: View {
     let title: String
@@ -15,6 +20,25 @@ struct ComicInfoLine: View {
                 .font(monospaced ? .footnote.monospaced() : .subheadline)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+struct ComicAuthorInfoLine: View {
+    let tags: [ComicTagReference]
+    let color: Color
+    let onSelect: (ComicTagReference) -> Void
+
+    var body: some View {
+        if !tags.isEmpty {
+            HStack(alignment: .top, spacing: 12) {
+                Text("作者")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 42, alignment: .leading)
+                FlowTagLinks(tags: tags, color: color, onSelect: onSelect)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 }
@@ -78,7 +102,6 @@ struct FlowTagLinks: View {
     let color: Color
     let onSelect: (ComicTagReference) -> Void
     @State private var blockingFeedback: BlockingKeywordFeedback?
-    @State private var selectedBlockingTag: ComicTagReference?
 
     var body: some View {
         Group {
@@ -88,21 +111,6 @@ struct FlowTagLinks: View {
             } else {
                 tagCollection
             }
-        }
-        .confirmationDialog("标签操作", isPresented: blockingDialogBinding, titleVisibility: .visible) {
-            if let selectedBlockingTag {
-                Button("添加屏蔽词") {
-                    let feedback = blockingKeywords.add(tag: selectedBlockingTag)
-                    if feedback.isSuccess {
-                        AppHaptics.success()
-                    }
-                    blockingFeedback = feedback
-                    self.selectedBlockingTag = nil
-                }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text(selectedBlockingTag?.displayTitle ?? "")
         }
         .alert(
             blockingFeedback?.title ?? "",
@@ -123,8 +131,9 @@ struct FlowTagLinks: View {
                     FlowTagLinkButton(tag: tag, color: color, expandsToFill: false) {
                         onSelect(tag)
                     } onBlock: {
-                        AppHaptics.mediumImpact()
-                        selectedBlockingTag = tag
+                        let feedback = blockingKeywords.add(tag: tag)
+                        if feedback.isSuccess { AppHaptics.success() }
+                        blockingFeedback = feedback
                     }
                 }
             }
@@ -134,20 +143,11 @@ struct FlowTagLinks: View {
                     FlowTagLinkButton(tag: tag, color: color, expandsToFill: true) {
                         onSelect(tag)
                     } onBlock: {
-                        AppHaptics.mediumImpact()
-                        selectedBlockingTag = tag
+                        let feedback = blockingKeywords.add(tag: tag)
+                        if feedback.isSuccess { AppHaptics.success() }
+                        blockingFeedback = feedback
                     }
                 }
-            }
-        }
-    }
-
-    private var blockingDialogBinding: Binding<Bool> {
-        Binding {
-            selectedBlockingTag != nil
-        } set: { isPresented in
-            if !isPresented {
-                selectedBlockingTag = nil
             }
         }
     }
@@ -224,35 +224,49 @@ private struct FlowTagLinkButton: View {
     let onBlock: () -> Void
 
     var body: some View {
-        ComicTagContentLabel(
-            tag.title,
-            color: color,
-            font: .caption.weight(.medium),
-            imageSize: 18
-        )
-        .frame(maxWidth: expandsToFill ? .infinity : nil)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(color.opacity(0.12), in: Capsule())
-        .contentShape(Capsule())
-        .gesture(
-            ExclusiveGesture(LongPressGesture(minimumDuration: 0.45), TapGesture())
-                .onEnded { value in
-                    switch value {
-                    case .first:
-                        onBlock()
-                    case .second:
-                        onSelect()
-                    }
-                }
-        )
+        Button(action: onSelect) {
+            ComicTagContentLabel(
+                tag.title,
+                color: color,
+                font: .caption.weight(.medium),
+                imageSize: 18
+            )
+            .frame(maxWidth: expandsToFill ? .infinity : nil)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(color.opacity(0.12), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                copyTagString()
+            } label: {
+                Label("复制标签", systemImage: "doc.on.doc")
+            }
+            Button {
+                AppHaptics.mediumImpact()
+                onBlock()
+            } label: {
+                Label("添加屏蔽词", systemImage: "eye.slash")
+            }
+        }
         .accessibilityLabel(tag.displayTitle)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction {
-            onSelect()
+        .accessibilityAction(named: "复制标签") {
+            copyTagString()
         }
         .accessibilityAction(named: "添加屏蔽词") {
             onBlock()
         }
+    }
+
+    private func copyTagString() {
+        let value = tag.query.isEmpty ? tag.displayTitle : tag.query
+        #if os(iOS)
+        UIPasteboard.general.string = value
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        #endif
     }
 }

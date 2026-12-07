@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct DownloadListPage: View {
     @EnvironmentObject private var downloadService: DownloadService
     @EnvironmentObject private var downloadTaskStore: DownloadTaskStore
+    @EnvironmentObject private var readingHistory: ReadingHistoryService
     #if os(macOS)
     @EnvironmentObject private var macOSRouter: MacOSAppRouter
     @Environment(\.openWindow) private var openWindow
@@ -19,10 +20,11 @@ struct DownloadListPage: View {
     @State private var readerRequest: DownloadedComicReaderRequest?
     @State private var readingListRequest: ReadingListRequest?
     @State private var searchRequest: DownloadedComicSearchRequest?
+    @State private var pendingSearchRequest: DownloadedComicSearchRequest?
     @State private var searchText = ""
     @State private var selectedPlatform: ComicPlatform?
     @State private var completionFilter: DownloadCompletionFilter = .all
-    @State private var sortOption: DownloadSortOption = .updatedAt
+    @State private var sortOption: DownloadSortOption = .recentlyViewed
     @State private var sortDirection: DownloadSortDirection = .descending
     @State private var displayRecords: [DownloadRecord] = []
     @State private var exportingRecordTitle: String?
@@ -175,13 +177,13 @@ struct DownloadListPage: View {
         } message: { feedback in
             Text(feedback.message)
         }
-        .sheet(item: $selectedRecord) { record in
+        .sheet(item: $selectedRecord, onDismiss: openPendingSearch) { record in
             DownloadedComicInfoSheet(record: record, service: service) { request in
                 selectedRecord = nil
                 openDownloadedReader(request)
             } openSearch: { request in
+                pendingSearchRequest = request
                 selectedRecord = nil
-                searchRequest = request
             }
             .picaxPresentationDetents([.medium, .large])
             .picaxMacSheetFrame(width: 540, height: 580)
@@ -193,13 +195,16 @@ struct DownloadListPage: View {
             ReadingListReaderPage(request: request, service: service)
         }
         .picaxNavigationDestination(item: $searchRequest) { request in
-            ComicSearchPage(initialQuery: request.tag.query, platform: request.tag.platform, service: service)
+            ComicTagComicsPage(tag: request.tag, service: service)
         }
         .picaxToast($toastMessage)
         .task {
             refreshDisplayRecords()
         }
         .picaxOnChange(of: downloadService.records) { _, _ in
+            refreshDisplayRecords()
+        }
+        .picaxOnChange(of: readingHistory.records) { _, _ in
             refreshDisplayRecords()
         }
         .picaxOnChange(of: searchText) { _, _ in
@@ -250,8 +255,13 @@ struct DownloadListPage: View {
         )
     }
 
-    private func handleExportResult(_ result: Result<URL, Error>) {
-        switch result {
+    private func openPendingSearch() {
+        guard let pendingSearchRequest else { return }
+        searchRequest = pendingSearchRequest
+        self.pendingSearchRequest = nil
+    }
+
+    private func handleExportResult(_ result: Result<URL, Error>) {        switch result {
         case .success:
             AppHaptics.success()
             toastMessage = PicaxToastMessage("导出成功", systemImage: "checkmark.circle.fill")
@@ -606,6 +616,13 @@ struct DownloadListPage: View {
 
     private func isOrdered(_ lhs: DownloadRecord, before rhs: DownloadRecord) -> Bool {
         switch sortOption {
+        case .recentlyViewed:
+            let lhsViewedAt = readingHistory.record(for: lhs.item)?.viewedAt ?? .distantPast
+            let rhsViewedAt = readingHistory.record(for: rhs.item)?.viewedAt ?? .distantPast
+            if lhsViewedAt == rhsViewedAt {
+                return lhs.updatedAt < rhs.updatedAt
+            }
+            return lhsViewedAt < rhsViewedAt
         case .updatedAt:
             if lhs.updatedAt == rhs.updatedAt {
                 return lhs.item.title.localizedStandardCompare(rhs.item.title) == .orderedAscending
@@ -885,7 +902,7 @@ private struct DownloadAdvancedFilterSheet: View {
     private func reset() {
         selectedPlatform = nil
         completionFilter = .all
-        sortOption = .updatedAt
+        sortOption = .recentlyViewed
         sortDirection = .descending
     }
 }
@@ -938,6 +955,7 @@ private enum DownloadCompletionFilter: String, CaseIterable, Identifiable {
 }
 
 private enum DownloadSortOption: String, CaseIterable, Identifiable {
+    case recentlyViewed
     case updatedAt
     case title
     case size
@@ -947,6 +965,8 @@ private enum DownloadSortOption: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .recentlyViewed:
+            "最近看过"
         case .updatedAt:
             "最近更新"
         case .title:

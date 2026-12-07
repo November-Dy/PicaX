@@ -1,15 +1,48 @@
 import SwiftUI
 
+private struct DownloadedChapterAlert: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+    let chapter: DownloadedChapterRecord?
+
+    static func confirmation(record: DownloadRecord, chapter: DownloadedChapterRecord) -> Self {
+        Self(
+            title: "删除“\(chapter.chapter.title)”？",
+            message: "将永久删除“\(record.item.title)”的这个分集及其本地文件，且无法恢复。",
+            chapter: chapter
+        )
+    }
+
+    static func failure(_ message: String) -> Self {
+        Self(title: "删除失败", message: message, chapter: nil)
+    }
+}
+
 struct DownloadedComicInfoSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var downloadService: DownloadService
     @EnvironmentObject private var readingHistory: ReadingHistoryService
     @AppStorage(DownloadSettingsKey.recordsDownloadedReadingHistory) private var recordsDownloadedReadingHistory = true
 
-    let record: DownloadRecord
+    @State private var record: DownloadRecord
     let service: ComicContentService
     let openReader: (DownloadedComicReaderRequest) -> Void
     let openSearch: (DownloadedComicSearchRequest) -> Void
+    @State private var chapterAlert: DownloadedChapterAlert?
+    @State private var deletingChapterIndex: Int?
+
+    init(
+        record: DownloadRecord,
+        service: ComicContentService,
+        openReader: @escaping (DownloadedComicReaderRequest) -> Void,
+        openSearch: @escaping (DownloadedComicSearchRequest) -> Void
+    ) {
+        _record = State(initialValue: record)
+        self.service = service
+        self.openReader = openReader
+        self.openSearch = openSearch
+    }
 
     var body: some View {
         PicaxNavigationContainer {
@@ -33,6 +66,14 @@ struct DownloadedComicInfoSheet: View {
                                 DownloadedChapterRow(chapter: chapter)
                             }
                             .buttonStyle(.plain)
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    chapterAlert = .confirmation(record: record, chapter: chapter)
+                                } label: {
+                                    Label("删除此分集", systemImage: "trash")
+                                }
+                                .disabled(deletingChapterIndex != nil)
+                            }
                         }
                     }
                 }
@@ -49,7 +90,6 @@ struct DownloadedComicInfoSheet: View {
                     },
                     openSearch: { tag in
                         openSearch(DownloadedComicSearchRequest(tag: tag))
-                        dismiss()
                     },
                     openChapter: { originalChapterIndex in
                         let compactIndex = compactChapterIndex(for: originalChapterIndex) ?? 0
@@ -57,6 +97,7 @@ struct DownloadedComicInfoSheet: View {
                     }
                 )
             }
+            .disabled(deletingChapterIndex != nil)
             .navigationTitle("已下载")
             .picaxNavigationBarTitleDisplayModeInline()
             .picaxSensitiveImageContent(localCoverURL != nil)
@@ -68,7 +109,33 @@ struct DownloadedComicInfoSheet: View {
                         Image(systemName: "xmark")
                     }
                     .accessibilityLabel("关闭")
+                    .disabled(deletingChapterIndex != nil)
                 }
+            }
+            .interactiveDismissDisabled(deletingChapterIndex != nil)
+            .onChange(of: downloadService.records) { records in
+                guard let updatedRecord = records.first(where: { $0.id == record.id }) else {
+                    dismiss()
+                    return
+                }
+                record = updatedRecord
+            }
+            .alert(item: $chapterAlert) { alert in
+                if let chapter = alert.chapter {
+                    return Alert(
+                        title: Text(alert.title),
+                        message: Text(alert.message),
+                        primaryButton: .destructive(Text("删除")) {
+                            removeChapter(chapter)
+                        },
+                        secondaryButton: .cancel(Text("取消"))
+                    )
+                }
+                return Alert(
+                    title: Text(alert.title),
+                    message: Text(alert.message),
+                    dismissButton: .default(Text("好"))
+                )
             }
         }
         .picaxMacSheetFrame(width: 540, height: 580)
@@ -167,6 +234,24 @@ struct DownloadedComicInfoSheet: View {
     private func compactChapterIndex(for originalIndex: Int) -> Int? {
         localChapterIndexes.firstIndex(of: originalIndex)
     }
+
+    private func removeChapter(_ chapter: DownloadedChapterRecord) {
+        guard deletingChapterIndex == nil else { return }
+        deletingChapterIndex = chapter.index
+        let recordID = record.id
+
+        Task { @MainActor in
+            defer { deletingChapterIndex = nil }
+            do {
+                try await downloadService.removeDownloadedChapter(
+                    recordID: recordID,
+                    chapterIndex: chapter.index
+                )
+            } catch {
+                chapterAlert = .failure(error.localizedDescription)
+            }
+        }
+    }
 }
 
 struct DownloadedComicReaderRequest: Identifiable, Hashable {
@@ -212,7 +297,7 @@ private struct DownloadedComicInfoHeader: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(record.item.accentColor)
 
-                Text("\(record.item.platformTitle) · \(record.updatedAtText)")
+                Text(record.directoryName)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -251,8 +336,6 @@ private struct DownloadedChapterRow: View {
 }
 
 private struct DownloadedComicInfoFooter: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
     let record: DownloadRecord
     let service: ComicContentService
     let readTitle: String
@@ -277,50 +360,29 @@ private struct DownloadedComicInfoFooter: View {
     private var buttons: some View {
         if #available(iOS 26, macOS 26, visionOS 26, *) {
             GlassEffectContainer(spacing: 12) {
-                if dynamicTypeSize.isAccessibilitySize {
-                    VStack(spacing: 12) {
-                        glassButtons
+                HStack(spacing: 12) {
+                    detailLink
+                        .buttonStyle(.glass)
+
+                    Button(action: read) {
+                        buttonLabel(readTitle)
                     }
-                } else {
-                    HStack(spacing: 12) {
-                        glassButtons
-                    }
+                    .buttonStyle(.glassProminent)
+                    .disabled(!canRead)
                 }
-            }
-        } else if dynamicTypeSize.isAccessibilitySize {
-            VStack(spacing: 12) {
-                fallbackButtons
             }
         } else {
             HStack(spacing: 12) {
-                fallbackButtons
+                detailLink
+                    .buttonStyle(.bordered)
+
+                Button(action: read) {
+                    buttonLabel(readTitle)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!canRead)
             }
         }
-    }
-
-    @available(iOS 26, macOS 26, visionOS 26, *)
-    @ViewBuilder
-    private var glassButtons: some View {
-        detailLink
-            .buttonStyle(.glass)
-
-        Button(action: read) {
-            buttonLabel(readTitle)
-        }
-        .buttonStyle(.glassProminent)
-        .disabled(!canRead)
-    }
-
-    @ViewBuilder
-    private var fallbackButtons: some View {
-        detailLink
-            .buttonStyle(.bordered)
-
-        Button(action: read) {
-            buttonLabel(readTitle)
-        }
-        .buttonStyle(.borderedProminent)
-        .disabled(!canRead)
     }
 
     private var detailLink: some View {
@@ -344,9 +406,7 @@ private struct DownloadedComicInfoFooter: View {
 
     private func buttonLabel(_ title: String) -> some View {
         Text(title)
-            .font(.subheadline.weight(.semibold))
             .frame(maxWidth: .infinity)
-            .frame(height: 42)
     }
 }
 

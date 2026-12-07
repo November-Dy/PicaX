@@ -1,0 +1,174 @@
+name: Build TrollStore IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_tests:
+        description: Run unit tests before building
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-trollstore-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build unsigned iOS IPA
+    runs-on: macos-26
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Select Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SELECTED_XCODE=""
+          for candidate in /Applications/Xcode_26.6.app /Applications/Xcode_26.6.0.app; do
+            if [ -d "$candidate" ]; then
+              SELECTED_XCODE="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$SELECTED_XCODE" ]; then
+            echo "::error::Xcode 26.6 is required because Swift 6.3.2 in Xcode 26.5 crashes while optimizing the iOS Release build."
+            exit 1
+          fi
+
+          sudo xcode-select -s "$SELECTED_XCODE/Contents/Developer"
+          xcodebuild -version
+          swiftc --version
+
+      - name: Run unit tests
+        if: inputs.run_tests
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          xcodebuild \
+            -project PicaX.xcodeproj \
+            -scheme PicaX \
+            -configuration Debug \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/TrollStoreTestDerivedData \
+            -disableAutomaticPackageResolution \
+            CODE_SIGNING_ALLOWED=NO \
+            test
+
+      # The TrollStore IPA does not need the Watch app. Building it with
+      # `-sdk iphoneos` fails because the command-line SDKROOT override makes
+      # the Watch App link step resolve SwiftPM products (CryptoSwift.o etc.)
+      # under Release-iphoneos instead of Release-watchos. Strip the Watch
+      # target dependency and the Embed Watch Content phase for this build.
+      - name: Remove Watch app from iOS target
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          sudo gem install xcodeproj --no-document
+
+          ruby <<'RUBY'
+          require 'xcodeproj'
+
+          project = Xcodeproj::Project.open('PicaX.xcodeproj')
+          app = project.targets.find { |t| t.name == 'PicaX' }
+          watch = project.targets.find { |t| t.name == 'PicaX Watch App' }
+          abort 'error: PicaX or PicaX Watch App target not found' unless app && watch
+
+          app.copy_files_build_phases
+             .select { |phase| phase.name == 'Embed Watch Content' }
+             .each do |phase|
+            phase.files.each(&:remove_from_project)
+            phase.remove_from_project
+          end
+
+          app.dependencies
+             .select { |dep| dep.target == watch }
+             .each(&:remove_from_project)
+
+          project.save
+          puts 'Removed Watch app dependency and Embed Watch Content phase.'
+          RUBY
+
+      - name: Build unsigned iOS app
+        shell: bash
+        env:
+          RELEASE_NOTES_CURRENT_REF: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          xcodebuild clean build \
+            -project PicaX.xcodeproj \
+            -scheme PicaX \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/TrollStoreDerivedData \
+            TARGETED_DEVICE_FAMILY="1,2" \
+            REGISTER_APP_GROUPS=NO \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE="" \
+            PROVISIONING_PROFILE_SPECIFIER=""
+
+      - name: Package unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APP_PATH="$PWD/build/TrollStoreDerivedData/Build/Products/Release-iphoneos/PicaX.app"
+          OUTPUT_DIR="$PWD/build/TrollStore"
+          IPA_PATH="$OUTPUT_DIR/PicaX-unsigned.ipa"
+
+          if [ ! -d "$APP_PATH" ]; then
+            echo "::error::找不到编译产物：$APP_PATH"
+            exit 1
+          fi
+          if [ ! -f "$APP_PATH/ReleaseNotes.json" ] || [ ! -f "$APP_PATH/ReleaseNotes.md" ]; then
+            echo "::error::App 中缺少更新日志文件"
+            exit 1
+          fi
+
+          rm -rf "$OUTPUT_DIR"
+          mkdir -p "$OUTPUT_DIR/Payload"
+          ditto "$APP_PATH" "$OUTPUT_DIR/Payload/PicaX.app"
+
+          cd "$OUTPUT_DIR"
+          zip -qry "$IPA_PATH" Payload
+          unzip -tq "$IPA_PATH"
+          shasum -a 256 "PicaX-unsigned.ipa" > "PicaX-unsigned.ipa.sha256"
+          ls -lh "$IPA_PATH"
+
+      - name: Upload TrollStore IPA
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: PicaX-TrollStore-${{ github.run_number }}
+          path: |
+            build/TrollStore/PicaX-unsigned.ipa
+            build/TrollStore/PicaX-unsigned.ipa.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build summary
+        shell: bash
+        run: |
+          {
+            echo "## PicaX 未签名 IPA"
+            echo ""
+            echo "- Commit：\`${GITHUB_SHA}\`"
+            echo "- Artifact：\`PicaX-TrollStore-${GITHUB_RUN_NUMBER}\`"
+            echo "- 文件：\`PicaX-unsigned.ipa\`"
+            echo "- 安装方式：下载并解压 Artifact 后，使用巨魔安装 IPA"
+          } >> "$GITHUB_STEP_SUMMARY"
