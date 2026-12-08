@@ -96,12 +96,13 @@ struct ReadingHistoryListPage: View {
     @EnvironmentObject private var readingHistory: ReadingHistoryService
     let service: ComicContentService
     @State private var searchText = ""
+    @State private var recordsSnapshot: [ReadingHistoryRecord] = []
     @State private var showsClearConfirmation = false
 
     private var displayedRecords: [ReadingHistoryRecord] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return readingHistory.records }
-        return readingHistory.records.filter { record in
+        guard !query.isEmpty else { return recordsSnapshot }
+        return recordsSnapshot.filter { record in
             record.item.title.localizedCaseInsensitiveContains(query)
                 || record.item.subtitle.localizedCaseInsensitiveContains(query)
                 || record.item.id.localizedCaseInsensitiveContains(query)
@@ -111,7 +112,7 @@ struct ReadingHistoryListPage: View {
 
     var body: some View {
         List {
-            if readingHistory.records.isEmpty {
+            if recordsSnapshot.isEmpty {
                 ContentUnavailableView("暂无历史记录", systemImage: "clock", description: Text("打开漫画详情后会记录到这里"))
                     .listRowBackground(Color.clear)
             } else if displayedRecords.isEmpty {
@@ -127,6 +128,7 @@ struct ReadingHistoryListPage: View {
                             Button(role: .destructive) {
                                 AppHaptics.warning()
                                 readingHistory.remove(record)
+                                recordsSnapshot.removeAll { $0.id == record.id }
                             } label: {
                                 Label("删除", systemImage: "trash")
                             }
@@ -139,12 +141,12 @@ struct ReadingHistoryListPage: View {
         }
         .picaxInsetGroupedListStyle()
         .background(AppColor.groupedBackground)
-        .picaxSensitiveImageContent(!readingHistory.records.isEmpty)
+        .picaxSensitiveImageContent(!recordsSnapshot.isEmpty)
         .navigationTitle("历史记录")
         .searchable(text: $searchText, placement: .picaxNavigationSearch, prompt: "搜索历史记录")
         .toolbar {
             ToolbarItem(placement: .picaxTopBarTrailing) {
-                if !readingHistory.records.isEmpty {
+                if !recordsSnapshot.isEmpty {
                     Button(role: .destructive) {
                         showsClearConfirmation = true
                     } label: {
@@ -158,10 +160,14 @@ struct ReadingHistoryListPage: View {
             Button("清空", role: .destructive) {
                 AppHaptics.warning()
                 readingHistory.clear()
+                recordsSnapshot.removeAll()
             }
             Button("取消", role: .cancel) {}
         } message: {
             Text("此操作会清除所有阅读历史和进度记录，无法恢复。")
+        }
+        .task {
+            recordsSnapshot = readingHistory.records
         }
     }
 }

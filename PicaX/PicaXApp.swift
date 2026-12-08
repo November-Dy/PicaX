@@ -189,6 +189,7 @@ struct PicaXApp: App {
         #if os(iOS)
         baseContent
             .environmentObject(phoneWatchAccountSyncService)
+            .picaxBackgroundPrivacyProtection()
             .picaxAppLockProtection()
             .onAppear { AppLockService.shared.scenePhaseChanged(scenePhase) }
             .onChange(of: scenePhase) { AppLockService.shared.scenePhaseChanged($0) }

@@ -198,13 +198,11 @@ struct DownloadListPage: View {
             ComicTagComicsPage(tag: request.tag, service: service)
         }
         .picaxToast($toastMessage)
+        // Compute the recent-view order on entry without reordering an existing navigation stack.
         .task {
             refreshDisplayRecords()
         }
         .picaxOnChange(of: downloadService.records) { _, _ in
-            refreshDisplayRecords()
-        }
-        .picaxOnChange(of: readingHistory.records) { _, _ in
             refreshDisplayRecords()
         }
         .picaxOnChange(of: searchText) { _, _ in
