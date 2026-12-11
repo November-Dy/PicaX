@@ -224,27 +224,27 @@ struct PlatformWebLoginPage: View {
             guard hasLoginCookie || (!automatic && !relevantCookies.isEmpty) else {
                 throw PlatformWebLoginError.notReady
             }
-            return cookieBackedAccount(cookies: relevantCookies, currentURL: currentURL, userAgent: accountUserAgent)
+            return try await cookieBackedAccount(cookies: relevantCookies, currentURL: currentURL, userAgent: accountUserAgent)
         case .jmComic:
             guard !automatic, !relevantCookies.isEmpty else {
                 throw PlatformWebLoginError.notReady
             }
-            return cookieBackedAccount(cookies: relevantCookies, currentURL: currentURL, userAgent: accountUserAgent)
+            return try await cookieBackedAccount(cookies: relevantCookies, currentURL: currentURL, userAgent: accountUserAgent)
         case .htManga:
-            guard !relevantCookies.isEmpty, !automatic || currentURL?.isLikelyLoginPage != true else {
+            guard !relevantCookies.isEmpty else {
                 throw PlatformWebLoginError.notReady
             }
-            return cookieBackedAccount(cookies: relevantCookies, currentURL: currentURL, userAgent: accountUserAgent)
+            return try await cookieBackedAccount(cookies: relevantCookies, currentURL: currentURL, userAgent: accountUserAgent)
         case .hitomi:
             guard !relevantCookies.isEmpty else {
                 throw PlatformWebLoginError.notReady
             }
-            return cookieBackedAccount(cookies: relevantCookies, currentURL: currentURL, userAgent: accountUserAgent)
+            return try await cookieBackedAccount(cookies: relevantCookies, currentURL: currentURL, userAgent: accountUserAgent)
         }
     }
 
-    private func cookieBackedAccount(cookies: [HTTPCookie], currentURL: URL?, userAgent: String) -> PlatformAccount {
-        PlatformAccount(
+    private func cookieBackedAccount(cookies: [HTTPCookie], currentURL: URL?, userAgent: String) async throws -> PlatformAccount {
+        let account = PlatformAccount(
             platform: platform,
             username: platform.webLoginDisplayName(cookies: cookies, fallback: currentURL?.host),
             credential: PlatformCredential(
@@ -259,6 +259,10 @@ struct PlatformWebLoginPage: View {
                 profile: PlatformAccountProfile(email: nil, username: nil, nickname: nil)
             )
         )
+        if platform == .htManga {
+            try await service.verifyCookieAccount(account)
+        }
+        return account
     }
 }
 
@@ -345,6 +349,9 @@ private extension ComicPlatform {
     }
 
     func webLoginDisplayName(cookies: [HTTPCookie], fallback: String?) -> String {
+        if self == .htManga {
+            return "绅士漫画账号"
+        }
         if let token = cookies.first(where: { tokenCookieNames.contains($0.name) })?.value, !token.isEmpty {
             return title
         }

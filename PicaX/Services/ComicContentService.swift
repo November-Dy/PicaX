@@ -266,6 +266,16 @@ struct ComicContentService: Sendable {
         }
     }
 
+    nonisolated static func isAuthenticatedHtMangaUserPage(_ html: String) -> Bool {
+        let loginRequiredMarkers = [
+            "您沒有權限，需要登錄",
+            "您没有权限，需要登录",
+            "users-login.html",
+            "login_name"
+        ]
+        return !loginRequiredMarkers.contains { html.contains($0) }
+    }
+
     func validateCookieLogin(
         platform: ComicPlatform,
         entries: [ParsedCookieEntry],
@@ -356,8 +366,7 @@ struct ComicContentService: Sendable {
                 headers: webHeaders(referer: base, userAgent: account.credential.userAgent),
                 cookies: storage
             )
-            guard !html.contains("users-check_login.html"),
-                  !html.contains("login_name") else {
+            guard Self.isAuthenticatedHtMangaUserPage(html) else {
                 throw PlatformCookieLoginError.invalidCredentials("绅士漫画 Cookie 已失效或未登录，请重新获取。")
             }
             return account
