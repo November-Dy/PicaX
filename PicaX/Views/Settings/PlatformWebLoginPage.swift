@@ -37,8 +37,10 @@ struct PlatformWebLoginPage: View {
                         currentURL = url
                         latestCookies = cookies
                         latestUserAgent = userAgent
-                        Task {
-                            await saveIfReady(cookies: cookies, currentURL: url, userAgent: userAgent, automatic: true)
+                        if platform != .htManga {
+                            Task {
+                                await saveIfReady(cookies: cookies, currentURL: url, userAgent: userAgent, automatic: true)
+                            }
                         }
                     }
                 )

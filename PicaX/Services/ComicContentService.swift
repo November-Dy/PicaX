@@ -308,7 +308,8 @@ struct ComicContentService: Sendable {
             let html = try await requestString(
                 url: url,
                 headers: webHeaders(referer: base, userAgent: account.credential.userAgent),
-                cookies: storage
+                cookies: storage,
+                timeoutInterval: 10
             )
             guard Self.isAuthenticatedHtMangaUserPage(html) else {
                 throw PlatformCookieLoginError.invalidCredentials("绅士漫画 Cookie 已失效或未登录，请重新获取。")
