@@ -97,7 +97,7 @@ extension ComicContentService {
         guard let url = URL(string: "\(baseURL)/users-check_login.html") else {
             throw ComicContentError.invalidURL("htmanga login")
         }
-        let bodyString = "login_name=\(username.urlEncoded)&login_pass=\(password.urlEncoded)&normal=1&remember_pass=1"
+        let bodyString = "login_name=\(username.urlEncoded)&login_pass=\(password.urlEncoded)"
         let data = try await requestData(
             url: url,
             method: "POST",
@@ -105,16 +105,8 @@ extension ComicContentService {
             body: Data(bodyString.utf8),
             cookies: cookies
         )
-        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let succeeded = json["ret"] as? Bool {
-            if succeeded {
-                return
-            }
-            let message = json["html"] as? String ?? "登录失败，请使用网页登录完成滑块验证。"
-            throw ComicContentError.loginRequired(message)
-        }
         guard let text = String(data: data, encoding: .utf8), text.contains("登錄成功") || text.contains("登录成功") else {
-            throw ComicContentError.loginRequired("登录失败，请使用网页登录完成滑块验证。")
+            throw ComicContentError.loginRequired("绅士漫画登录失败。")
         }
     }
 
@@ -205,23 +197,11 @@ extension ComicContentService {
             throw ComicContentError.invalidURL("htmanga images \(item.id)")
         }
         let html = try await requestString(url: url, headers: webHeaders(referer: base))
-        let images = htMangaImageURLs(from: html)
+        let images = HtMangaGallery.imageURLs(in: html)
         guard !images.isEmpty else {
             throw ComicContentError.invalidResponse("绅士漫画阅读页没有返回图片。")
         }
         return images
-    }
-
-    func htMangaImageURLs(from html: String) -> [String] {
-        var seen = Set<String>()
-        return html.regexMatches(
-            #"//[^"\\\s,}]+?\.(?:jpe?g|png|webp|gif|avif)"#,
-            options: [.caseInsensitive]
-        )
-        .compactMap { match in
-            let url = "https://\(match.drop(while: { $0 == "/" }))"
-            return seen.insert(url).inserted ? url : nil
-        }
     }
 
     func searchHtManga(tag: ComicTagReference, page: Int) async throws -> [ComicListItem] {

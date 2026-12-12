@@ -35,6 +35,8 @@ struct ComicContentService: Sendable {
             return try await loadNhentaiExplore(entry: entry, page: page)
         case .eHentai:
             return try await loadEhentaiExplore(entry: entry, page: page, account: account)
+        case .copyManga:
+            return try await copyMangaItems(entry == .latest ? .latest : .popular, page: page)
         case .htManga:
             return try await loadHtMangaExplore(entry: entry, page: page)
         case .jmComic:
@@ -67,8 +69,8 @@ struct ComicContentService: Sendable {
             return try await loadHtMangaFavorites(account: account, folderID: folder?.id, page: page)
         case .jmComic:
             return try await loadJmComicFavorites(account: account, folderID: folder?.id, page: page)
-        case .hitomi, .local:
-            throw ComicContentError.unsupported("Hitomi 没有平台收藏接口。")
+        case .hitomi, .copyManga, .local:
+            throw ComicContentError.unsupported("\(account.platform.title) 没有平台收藏接口。")
         }
     }
 
@@ -92,7 +94,7 @@ struct ComicContentService: Sendable {
         switch platform {
         case .picacg, .nhentai, .eHentai, .jmComic, .htManga:
             true
-        case .hitomi, .local:
+        case .hitomi, .copyManga, .local:
             false
         }
     }
@@ -101,7 +103,7 @@ struct ComicContentService: Sendable {
         switch platform {
         case .eHentai, .jmComic, .htManga:
             true
-        case .picacg, .nhentai, .hitomi, .local:
+        case .picacg, .nhentai, .hitomi, .copyManga, .local:
             false
         }
     }
@@ -110,7 +112,7 @@ struct ComicContentService: Sendable {
         switch platform {
         case .picacg, .jmComic:
             true
-        case .nhentai, .eHentai, .htManga, .hitomi, .local:
+        case .nhentai, .eHentai, .htManga, .hitomi, .copyManga, .local:
             false
         }
     }
@@ -121,7 +123,7 @@ struct ComicContentService: Sendable {
             true
         case .eHentai:
             true
-        case .nhentai, .htManga, .hitomi, .local:
+        case .nhentai, .htManga, .hitomi, .copyManga, .local:
             false
         }
     }
@@ -132,9 +134,9 @@ struct ComicContentService: Sendable {
             try await togglePicacgComicLike(item: item, account: account)
         case .jmComic:
             if isLiked {
-                try await likeJmComic(item: item)
+                try await likeJmComic(item: item, account: account)
             }
-        case .nhentai, .eHentai, .htManga, .hitomi, .local:
+        case .nhentai, .eHentai, .htManga, .hitomi, .copyManga, .local:
             throw ComicContentError.unsupported("\(item.platformTitle) 当前没有可用点赞接口。")
         }
     }
@@ -159,7 +161,7 @@ struct ComicContentService: Sendable {
             return try await loadJmComicFavoriteFolders(account: account)
         case .htManga:
             return try await loadHtMangaFavoriteFolders(account: account)
-        case .hitomi, .local:
+        case .hitomi, .copyManga, .local:
             throw ComicContentError.unsupported("\(platform.title) 当前没有可用平台收藏写入接口。")
         }
     }
@@ -176,7 +178,7 @@ struct ComicContentService: Sendable {
             try await addJmComicFavorite(item: item, folderID: folder.id, account: account)
         case .htManga:
             try await addHtMangaFavorite(item: item, folderID: folder.id, account: account)
-        case .hitomi, .local:
+        case .hitomi, .copyManga, .local:
             throw ComicContentError.unsupported("\(item.platformTitle) 当前没有可用平台收藏写入接口。")
         }
     }
@@ -239,8 +241,7 @@ struct ComicContentService: Sendable {
         case .eHentai:
             throw ComicContentError.loginRequired("E-Hentai 账号校验需要网页登录或 Cookie 登录。")
         case .jmComic:
-            let cookies = HTTPCookieStorage.makeEphemeral()
-            let loginInfo = try await jmLoginInfo(username: trimmedUsername, password: trimmedPassword, cookies: cookies)
+            let loginInfo = try await jmLogin(username: trimmedUsername, password: trimmedPassword)
             let account = PlatformAccount(
                 platform: platform,
                 username: trimmedUsername,
@@ -249,7 +250,7 @@ struct ComicContentService: Sendable {
                     refreshToken: nil,
                     tokenType: nil,
                     password: trimmedPassword,
-                    cookies: storedCookies(from: cookies, baseURLs: [loginInfo.baseURL]),
+                    cookies: loginInfo.activeCookies.map(StoredHTTPCookie.init(cookie:)),
                     userAgent: nil,
                     baseURL: loginInfo.baseURL,
                     source: .api,
@@ -261,65 +262,8 @@ struct ComicContentService: Sendable {
                 _ = try? await jmComicCheckIn(account: account)
             }
             return account
-        case .hitomi, .local:
-            throw ComicContentError.unsupported("Hitomi 没有账号密码登录接口。")
-        }
-    }
-
-    nonisolated static func isAuthenticatedHtMangaUserPage(_ html: String) -> Bool {
-        let loginRequiredMarkers = [
-            "您沒有權限，需要登錄",
-            "您没有权限，需要登录",
-            "users-login.html",
-            "login_name"
-        ]
-        return !loginRequiredMarkers.contains { html.contains($0) }
-    }
-
-    func verifyCookieAccount(_ account: PlatformAccount) async throws -> PlatformAccount {
-        switch account.platform {
-        case .eHentai:
-            return try await verifyEhentaiCookieAccount(account)
-        case .nhentai:
-            if account.credential.token?.isEmpty == false {
-                _ = try await loadNhentaiFavorites(account: account, page: 1)
-                return account
-            }
-            guard let url = URL(string: "\(PlatformFeatureSettings.frontendBaseURL(for: .nhentai))/favorites/") else {
-                throw ComicContentError.invalidURL("nhentai favorites verify")
-            }
-            var headers = webHeaders(referer: PlatformFeatureSettings.frontendBaseURL(for: .nhentai), userAgent: account.credential.userAgent)
-            let cookieHeader = nhentaiCookieHeader(account: account)
-            if !cookieHeader.isEmpty {
-                headers["Cookie"] = cookieHeader
-            }
-            let html = try await requestString(url: url, headers: headers)
-            guard !html.localizedCaseInsensitiveContains("name=\"username\""),
-                  !html.localizedCaseInsensitiveContains("/login/") || html.localizedCaseInsensitiveContains("/logout") else {
-                throw PlatformCookieLoginError.invalidCredentials("NHentai Cookie 已失效，请重新获取 access_token 或 sessionid。")
-            }
-            return account
-        case .htManga:
-            let base = htMangaBaseURL
-            let storage = try htMangaCookieStorage(account: account)
-            guard let url = URL(string: "\(base)/users.html") else {
-                throw ComicContentError.invalidURL("htmanga verify")
-            }
-            let html = try await requestString(
-                url: url,
-                headers: webHeaders(referer: base, userAgent: account.credential.userAgent),
-                cookies: storage,
-                timeoutInterval: 10
-            )
-            guard Self.isAuthenticatedHtMangaUserPage(html) else {
-                throw PlatformCookieLoginError.invalidCredentials("绅士漫画 Cookie 已失效或未登录，请重新获取。")
-            }
-            return account
-        case .jmComic:
-            _ = try await loadJmComicFavoriteFolders(account: account)
-            return account
-        case .hitomi, .picacg, .local:
-            return account
+        case .hitomi, .copyManga, .local:
+            throw ComicContentError.unsupported("\(platform.title) 没有账号密码登录接口。")
         }
     }
 
@@ -380,7 +324,50 @@ struct ComicContentService: Sendable {
             return account
         }
 
-        return try await verifyCookieAccount(account)
+        switch platform {
+        case .eHentai:
+            return try await verifyEhentaiCookieAccount(account)
+        case .nhentai:
+            if account.credential.token?.isEmpty == false {
+                _ = try await loadNhentaiFavorites(account: account, page: 1)
+                return account
+            }
+            guard let url = URL(string: "\(PlatformFeatureSettings.frontendBaseURL(for: .nhentai))/favorites/") else {
+                throw ComicContentError.invalidURL("nhentai favorites verify")
+            }
+            var headers = webHeaders(referer: PlatformFeatureSettings.frontendBaseURL(for: .nhentai), userAgent: account.credential.userAgent)
+            let cookieHeader = nhentaiCookieHeader(account: account)
+            if !cookieHeader.isEmpty {
+                headers["Cookie"] = cookieHeader
+            }
+            let html = try await requestString(url: url, headers: headers)
+            guard !html.localizedCaseInsensitiveContains("name=\"username\""),
+                  !html.localizedCaseInsensitiveContains("/login/") || html.localizedCaseInsensitiveContains("/logout") else {
+                throw PlatformCookieLoginError.invalidCredentials("NHentai Cookie 已失效，请重新获取 access_token 或 sessionid。")
+            }
+            return account
+        case .htManga:
+            let base = htMangaBaseURL
+            let storage = try htMangaCookieStorage(account: account)
+            guard let url = URL(string: "\(base)/users.html") else {
+                throw ComicContentError.invalidURL("htmanga verify")
+            }
+            let html = try await requestString(
+                url: url,
+                headers: webHeaders(referer: base, userAgent: account.credential.userAgent),
+                cookies: storage
+            )
+            guard !html.contains("users-check_login.html"),
+                  !html.contains("login_name") else {
+                throw PlatformCookieLoginError.invalidCredentials("绅士漫画 Cookie 已失效或未登录，请重新获取。")
+            }
+            return account
+        case .jmComic:
+            _ = try await loadJmComicFavoriteFolders(account: account)
+            return account
+        case .hitomi, .picacg, .copyManga, .local:
+            return account
+        }
     }
 
     func loadDetail(item: ComicListItem, account: PlatformAccount?) async throws -> ComicDetailInfo {
@@ -391,6 +378,8 @@ struct ComicContentService: Sendable {
             return try await loadNhentaiDetail(item: item)
         case .eHentai:
             return try await loadEhentaiDetail(item: item, account: account)
+        case .copyManga:
+            return try await loadCopyMangaDetail(item: item)
         case .htManga:
             return try await loadHtMangaDetail(item: item)
         case .jmComic:
@@ -421,6 +410,8 @@ struct ComicContentService: Sendable {
             return try await searchNhentai(query: searchKeywordByTranslatingChineseTerms(tag.query, for: .nhentai), page: page)
         case .eHentai:
             return try await searchEhentai(query: searchKeywordByTranslatingChineseTerms(tag.query, for: .eHentai), page: page, account: account)
+        case .copyManga:
+            return try await copyMangaItems(.fromQuery(tag.query), page: page)
         case .htManga:
             return try await searchHtManga(tag: tag, page: page)
         case .jmComic:
@@ -452,6 +443,8 @@ struct ComicContentService: Sendable {
         case .eHentai:
             let translatedKeyword = searchKeywordByTranslatingChineseTerms(trimmed, for: platform)
             return try await searchEhentai(query: resolvedOptions.keyword(translatedKeyword, for: platform), page: page, account: account)
+        case .copyManga:
+            return try await copyMangaItems(.fromQuery(trimmed), page: page)
         case .htManga:
             let tag = ComicTagReference(title: trimmed, query: trimmed, platform: platform, urlString: nil)
             return try await searchHtManga(tag: tag, page: page)
@@ -479,7 +472,7 @@ struct ComicContentService: Sendable {
             return NhentaiTagSuggestionService.searchQueryByTranslatingChineseTerms(keyword)
         case .eHentai:
             return EhTagTranslationService.searchQueryByTranslatingChineseTerms(keyword)
-        case .picacg, .htManga, .jmComic, .hitomi, .local:
+        case .picacg, .htManga, .jmComic, .hitomi, .copyManga, .local:
             return keyword
         }
     }
@@ -488,6 +481,8 @@ struct ComicContentService: Sendable {
         switch platform {
         case .picacg:
             return try await loadPicacgCategories(account: account)
+        case .copyManga:
+            return try await loadCopyMangaCategories()
         default:
             return defaultCategories(platform: platform)
         }
@@ -503,7 +498,7 @@ struct ComicContentService: Sendable {
             return try await loadEhentaiComments(item: item, account: account)
         case .jmComic:
             return try await loadJmComicComments(item: item, page: page)
-        case .htManga, .hitomi, .local:
+        case .htManga, .hitomi, .copyManga, .local:
             throw ComicContentError.unsupported("\(item.platformTitle) 没有可用评论接口。")
         }
     }
@@ -512,7 +507,7 @@ struct ComicContentService: Sendable {
         switch platform {
         case .picacg, .nhentai, .eHentai, .jmComic:
             true
-        case .htManga, .hitomi, .local:
+        case .htManga, .hitomi, .copyManga, .local:
             false
         }
     }
@@ -530,7 +525,7 @@ struct ComicContentService: Sendable {
             return try await loadJmComicChapterComments(chapter: chapter, page: page)
         case .nhentai, .eHentai:
             return try await loadComments(item: item, account: account, page: page)
-        case .htManga, .hitomi, .local:
+        case .htManga, .hitomi, .copyManga, .local:
             throw ComicContentError.unsupported("\(item.platformTitle) 没有可用章节评论接口。")
         }
     }
@@ -544,6 +539,8 @@ struct ComicContentService: Sendable {
             urls = try await loadNhentaiImages(item: item)
         case .eHentai:
             urls = try await loadEhentaiImages(item: item, account: account)
+        case .copyManga:
+            urls = try await copyManga.images(id: item.id, chapterID: chapter.id)
         case .htManga:
             urls = try await loadHtMangaImages(item: item)
         case .jmComic:
@@ -613,7 +610,7 @@ struct ComicContentService: Sendable {
             try await postEhentaiComment(item: item, content: trimmed, account: account)
         case .jmComic:
             try await postJmComicComment(item: item, content: trimmed, account: account)
-        case .nhentai, .htManga, .hitomi, .local:
+        case .nhentai, .htManga, .hitomi, .copyManga, .local:
             throw ComicContentError.unsupported("\(item.platformTitle) 当前不支持发送评论。")
         }
     }
@@ -654,24 +651,20 @@ struct ComicContentService: Sendable {
         guard let account else {
             throw ComicContentError.loginRequired("JMComic 签到需要先登录平台账号。")
         }
-        let context = try await jmAuthenticatedContext(account: account)
-        let cookies = context.cookies
-        let loginInfo = context.loginInfo
-        guard let userID = loginInfo.userID, !userID.isEmpty else {
+        guard let userID = account.credential.profile?.username, !userID.isEmpty else {
             throw ComicContentError.invalidResponse("JMComic 登录响应缺少用户 ID。")
         }
-        guard let daily = try await jmJSON(path: "daily?user_id=\(userID.urlEncoded)", cookies: cookies, baseURL: loginInfo.baseURL) as? [String: Any] else {
+        guard let daily = try await jmAccountJSON(account: account, path: "daily?user_id=\(userID.urlEncoded)") as? [String: Any] else {
             throw ComicContentError.invalidResponse("JMComic 签到响应不是对象。")
         }
         guard let dailyID = jmString(daily["daily_id"]), !dailyID.isEmpty else {
             throw ComicContentError.invalidResponse("JMComic 签到响应缺少 daily_id。")
         }
-        guard let result = try await jmJSON(
+        guard let result = try await jmAccountJSON(
+            account: account,
             path: "daily_chk",
             method: "POST",
-            body: "user_id=\(userID.urlEncoded)&daily_id=\(dailyID.urlEncoded)&",
-            cookies: cookies,
-            baseURL: loginInfo.baseURL
+            body: "user_id=\(userID.urlEncoded)&daily_id=\(dailyID.urlEncoded)&"
         ) as? [String: Any] else {
             throw ComicContentError.invalidResponse("JMComic 签到结果不是对象。")
         }
@@ -915,11 +908,6 @@ struct PicacgChapterInfo {
     let id: String
     let title: String
     let order: String
-}
-
-struct JmLoginInfo {
-    let baseURL: String
-    let userID: String?
 }
 
 enum NhentaiTagNameCacheWarmupService {

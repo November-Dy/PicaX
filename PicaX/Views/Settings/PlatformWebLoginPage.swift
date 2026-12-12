@@ -37,10 +37,8 @@ struct PlatformWebLoginPage: View {
                         currentURL = url
                         latestCookies = cookies
                         latestUserAgent = userAgent
-                        if platform != .htManga {
-                            Task {
-                                await saveIfReady(cookies: cookies, currentURL: url, userAgent: userAgent, automatic: true)
-                            }
+                        Task {
+                            await saveIfReady(cookies: cookies, currentURL: url, userAgent: userAgent, automatic: true)
                         }
                     }
                 )
@@ -176,7 +174,7 @@ struct PlatformWebLoginPage: View {
         let accountUserAgent = PlatformWebUserAgent.normalized(userAgent)
 
         switch platform {
-        case .local:
+        case .copyManga, .local:
             throw PlatformWebLoginError.notReady
         case .picacg:
             guard let token = tokenCookie?.value, !token.isEmpty else {
@@ -226,27 +224,27 @@ struct PlatformWebLoginPage: View {
             guard hasLoginCookie || (!automatic && !relevantCookies.isEmpty) else {
                 throw PlatformWebLoginError.notReady
             }
-            return try await cookieBackedAccount(cookies: relevantCookies, currentURL: currentURL, userAgent: accountUserAgent)
+            return cookieBackedAccount(cookies: relevantCookies, currentURL: currentURL, userAgent: accountUserAgent)
         case .jmComic:
             guard !automatic, !relevantCookies.isEmpty else {
                 throw PlatformWebLoginError.notReady
             }
-            return try await cookieBackedAccount(cookies: relevantCookies, currentURL: currentURL, userAgent: accountUserAgent)
+            return cookieBackedAccount(cookies: relevantCookies, currentURL: currentURL, userAgent: accountUserAgent)
         case .htManga:
-            guard !relevantCookies.isEmpty else {
+            guard !relevantCookies.isEmpty, !automatic || currentURL?.isLikelyLoginPage != true else {
                 throw PlatformWebLoginError.notReady
             }
-            return try await cookieBackedAccount(cookies: relevantCookies, currentURL: currentURL, userAgent: accountUserAgent)
+            return cookieBackedAccount(cookies: relevantCookies, currentURL: currentURL, userAgent: accountUserAgent)
         case .hitomi:
             guard !relevantCookies.isEmpty else {
                 throw PlatformWebLoginError.notReady
             }
-            return try await cookieBackedAccount(cookies: relevantCookies, currentURL: currentURL, userAgent: accountUserAgent)
+            return cookieBackedAccount(cookies: relevantCookies, currentURL: currentURL, userAgent: accountUserAgent)
         }
     }
 
-    private func cookieBackedAccount(cookies: [HTTPCookie], currentURL: URL?, userAgent: String) async throws -> PlatformAccount {
-        let account = PlatformAccount(
+    private func cookieBackedAccount(cookies: [HTTPCookie], currentURL: URL?, userAgent: String) -> PlatformAccount {
+        PlatformAccount(
             platform: platform,
             username: platform.webLoginDisplayName(cookies: cookies, fallback: currentURL?.host),
             credential: PlatformCredential(
@@ -261,10 +259,6 @@ struct PlatformWebLoginPage: View {
                 profile: PlatformAccountProfile(email: nil, username: nil, nickname: nil)
             )
         )
-        if platform == .htManga {
-            try await service.verifyCookieAccount(account)
-        }
-        return account
     }
 }
 
@@ -294,7 +288,7 @@ private extension ComicPlatform {
             "请在网页中完成登录。"
         case .eHentai:
             "请在网页中完成登录。"
-        case .jmComic, .htManga, .hitomi, .local:
+        case .jmComic, .htManga, .hitomi, .copyManga, .local:
             "登录完成后点“完成”保存。"
         }
     }
@@ -332,7 +326,7 @@ private extension ComicPlatform {
             hosts.append(host.lowercased())
         }
         switch self {
-        case .local:
+        case .copyManga, .local:
             break
         case .picacg:
             hosts.append("picacomic.com")
@@ -351,9 +345,6 @@ private extension ComicPlatform {
     }
 
     func webLoginDisplayName(cookies: [HTTPCookie], fallback: String?) -> String {
-        if self == .htManga {
-            return "绅士漫画账号"
-        }
         if let token = cookies.first(where: { tokenCookieNames.contains($0.name) })?.value, !token.isEmpty {
             return title
         }

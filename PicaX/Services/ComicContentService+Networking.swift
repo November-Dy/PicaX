@@ -14,19 +14,16 @@ extension ComicContentService {
         return json
     }
 
-    func requestString(url: URL, headers: [String: String] = [:], cookies: HTTPCookieStorage? = nil, timeoutInterval: TimeInterval? = nil) async throws -> String {
-        let data = try await requestData(url: url, headers: headers, cookies: cookies, timeoutInterval: timeoutInterval)
+    func requestString(url: URL, headers: [String: String] = [:], cookies: HTTPCookieStorage? = nil) async throws -> String {
+        let data = try await requestData(url: url, headers: headers, cookies: cookies)
         guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
             throw ComicContentError.invalidResponse("接口返回无法按文本解析。")
         }
         return text
     }
 
-    func requestData(url: URL, method: String = "GET", headers: [String: String] = [:], body: Data? = nil, cookies: HTTPCookieStorage? = nil, timeoutInterval: TimeInterval? = nil) async throws -> Data {
+    func requestData(url: URL, method: String = "GET", headers: [String: String] = [:], body: Data? = nil, cookies: HTTPCookieStorage? = nil) async throws -> Data {
         var request = URLRequest(url: url)
-        if let timeoutInterval {
-            request.timeoutInterval = timeoutInterval
-        }
         request.httpMethod = method
         request.httpBody = body
         headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
@@ -143,7 +140,7 @@ extension ComicContentService {
 
     func defaultCategories(platform: ComicPlatform) -> [ComicCategoryItem] {
         switch platform {
-        case .picacg, .local:
+        case .picacg, .copyManga, .local:
             return []
         case .jmComic:
             return [
