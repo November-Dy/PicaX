@@ -620,7 +620,7 @@ enum PlatformFeatureSettings {
         case .local:
             ""
         case .htManga:
-            "https://www.wnacg.com"
+            HtMangaGallery.defaultBaseURL
         }
     }
 

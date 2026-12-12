@@ -197,23 +197,11 @@ extension ComicContentService {
             throw ComicContentError.invalidURL("htmanga images \(item.id)")
         }
         let html = try await requestString(url: url, headers: webHeaders(referer: base))
-        let images = htMangaImageURLs(from: html)
+        let images = HtMangaGallery.imageURLs(in: html)
         guard !images.isEmpty else {
             throw ComicContentError.invalidResponse("绅士漫画阅读页没有返回图片。")
         }
         return images
-    }
-
-    func htMangaImageURLs(from html: String) -> [String] {
-        var seen = Set<String>()
-        return html.regexMatches(
-            #"//[^"\\\s,}]+?\.(?:jpe?g|png|webp|gif|avif)"#,
-            options: [.caseInsensitive]
-        )
-        .compactMap { match in
-            let url = "https://\(match.drop(while: { $0 == "/" }))"
-            return seen.insert(url).inserted ? url : nil
-        }
     }
 
     func searchHtManga(tag: ComicTagReference, page: Int) async throws -> [ComicListItem] {

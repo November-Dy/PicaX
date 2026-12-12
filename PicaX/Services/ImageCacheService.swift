@@ -210,6 +210,11 @@ enum ImageCacheService {
     private nonisolated static func uncachedData(for url: URL) async throws -> (Data, URLResponse) {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        if HtMangaGallery.isImageHost(url) {
+            let base = await PlatformFeatureSettings.frontendBaseURL(for: .htManga)
+            request.setValue(base + "/", forHTTPHeaderField: "Referer")
+            request.setValue(PlatformWebUserAgent.defaultBrowser, forHTTPHeaderField: "User-Agent")
+        }
         do {
             return try await AppProxyNetwork.shared.data(for: request, purpose: .image)
         } catch {

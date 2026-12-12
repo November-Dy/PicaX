@@ -918,7 +918,7 @@ private extension WatchComicAPIClient {
     }
 
     func loadHtMangaDetail(item: WatchComicItem) async throws -> WatchComicDetailInfo {
-        let base = "https://www.wnacg.com"
+        let base = htMangaBaseURL
         let id = firstNumber(in: item.id) ?? item.id
         guard let url = URL(string: "\(base)/photos-index-page-1-aid-\(id).html") else {
             throw WatchComicAPIError.invalidURL("htmanga detail \(item.id)")
@@ -1239,7 +1239,7 @@ private extension WatchComicAPIClient {
             throw WatchComicAPIError.invalidURL("htmanga images \(item.id)")
         }
         let html = try await requestString(url: url, headers: webHeaders(referer: htMangaBaseURL))
-        let images = htMangaImageURLs(from: html)
+        let images = HtMangaGallery.imageURLs(in: html)
         guard !images.isEmpty else {
             throw WatchComicAPIError.invalidResponse("绅士漫画阅读页没有返回图片。")
         }
@@ -1262,7 +1262,7 @@ private extension WatchComicAPIClient {
 
 private extension WatchComicAPIClient {
     var ehentaiBaseURL: String { "https://e-hentai.org" }
-    var htMangaBaseURL: String { "https://www.wnacg.com" }
+    var htMangaBaseURL: String { HtMangaGallery.defaultBaseURL }
 
     func loadEhentaiExplore(kind: WatchDiscoveryKind, page: Int) async throws -> [WatchComicItem] {
         let pageIndex = max(page - 1, 0)
@@ -1463,18 +1463,6 @@ private extension WatchComicAPIClient {
                 pageCount: pages,
                 favoriteDate: favoriteDate
             )
-        }
-    }
-
-    func htMangaImageURLs(from html: String) -> [String] {
-        var seen = Set<String>()
-        return html.regexMatches(
-            #"//[^"\\\s,}]+?\.(?:jpe?g|png|webp|gif|avif)"#,
-            options: [.caseInsensitive]
-        )
-        .compactMap { match in
-            let url = "https://\(match.drop(while: { $0 == "/" }))"
-            return seen.insert(url).inserted ? url : nil
         }
     }
 
