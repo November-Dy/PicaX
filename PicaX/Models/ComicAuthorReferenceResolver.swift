@@ -66,7 +66,7 @@ enum ComicAuthorReferenceResolver {
             author
         case .hitomi:
             "artist:\(author.lowercased())"
-        case .nhentai, .eHentai, .htManga, .local:
+        case .nhentai, .eHentai, .htManga, .copyManga, .local:
             nil
         }
     }

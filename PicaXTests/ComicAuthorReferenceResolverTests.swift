@@ -72,7 +72,7 @@ final class ComicAuthorReferenceResolverTests: XCTestCase {
     }
 
     func testPlatformsWithoutTrustedSubtitleFallbackDoNotCreateAuthorLink() {
-        for platform in [ComicPlatform.nhentai, .eHentai, .htManga, .local] {
+        for platform in [ComicPlatform.nhentai, .eHentai, .htManga, .copyManga, .local] {
             let references = ComicAuthorReferenceResolver.references(
                 item: makeItem(platform: platform, subtitle: "非作者副标题"),
                 tagGroups: []
