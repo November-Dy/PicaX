@@ -7,6 +7,9 @@ final class PlatformAccountService: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         accounts = PicaXSQLiteStore.loadPlatformAccounts(defaults: defaults)
+        JmSessionController.shared.onUpdate = { [weak self] id, session in
+            self?.saveJmSession(for: id, session: session)
+        }
     }
 
     var loggedInAccounts: [PlatformAccount] {
@@ -29,9 +32,11 @@ final class PlatformAccountService: ObservableObject {
     func logout(platform: ComicPlatform) throws {
         try PicaXSQLiteStore.deletePlatformAccountOrThrow(platform: platform)
         accounts[platform] = nil
+        if platform == .jmComic { JmSessionController.shared.reset() }
     }
 
     func reloadFromDefaults() {
+        JmSessionController.shared.reset()
         accounts = PicaXSQLiteStore.loadPlatformAccounts()
     }
 }

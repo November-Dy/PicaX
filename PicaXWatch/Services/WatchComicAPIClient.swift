@@ -411,20 +411,17 @@ private extension WatchComicAPIClient {
     }
 
     func loadJmComicFavorites(account: WatchPlatformAccount, folderID: String? = nil, page: Int) async throws -> [WatchComicItem] {
-        let context = try await jmAuthenticatedContext(account: account)
         let sort = jmFavoriteSort()
         let folderID = folderID?.nonEmptyValue ?? "0"
-        let json = try await jmJSON(
-            path: "favorite?page=\(max(page, 1))&folder_id=\(folderID.urlEncoded)&o=\(sort)",
-            cookies: context.cookies,
-            baseURL: context.baseURL
+        let json = try await jmAccountJSON(
+            account: account,
+            path: "favorite?page=\(max(page, 1))&folder_id=\(folderID.urlEncoded)&o=\(sort)"
         )
         return try jmComicItems(from: json, favoriteDate: Date())
     }
 
     func loadJmComicFavoriteFolders(account: WatchPlatformAccount) async throws -> [WatchFavoriteFolder] {
-        let context = try await jmAuthenticatedContext(account: account)
-        guard let json = try await jmJSON(path: "favorite", cookies: context.cookies, baseURL: context.baseURL) as? [String: Any] else {
+        guard let json = try await jmAccountJSON(account: account, path: "favorite") as? [String: Any] else {
             throw WatchComicAPIError.invalidResponse("JMComic 收藏夹响应不是对象。")
         }
         let folders = (json["folder_list"] as? [[String: Any]] ?? []).compactMap { folder -> WatchFavoriteFolder? in
@@ -445,36 +442,46 @@ private extension WatchComicAPIClient {
         return try jmComicItems(from: json)
     }
 
-    func jmAuthenticatedContext(account: WatchPlatformAccount) async throws -> (cookies: HTTPCookieStorage, baseURL: String) {
-        let cookies = HTTPCookieStorage.makeEphemeral()
-        for cookie in account.credential.cookies.compactMap(\.httpCookie) {
-            cookies.setCookie(cookie)
-        }
-        let baseURL = account.credential.baseURL?.nonEmptyValue ?? jmBaseURLs.first ?? "https://18comic.vip"
-        if let url = URL(string: baseURL),
-           cookies.cookies(for: url)?.contains(where: { $0.name == "AVS" && !$0.value.isEmpty }) == true {
-            return (cookies, baseURL)
-        }
-
-        guard let password = account.credential.password?.nonEmptyValue else {
-            throw WatchComicAPIError.loginRequired("JMComic 登录信息已失效，请在 iPhone 重新登录后同步。")
-        }
-
-        let loginBaseURL = try await jmLogin(username: account.username, password: password, cookies: cookies)
-        return (cookies, loginBaseURL)
+    func jmAccountJSON(account: WatchPlatformAccount, path: String) async throws -> Any {
+        let bases = jmBaseURLs
+        let credential = account.credential
+        return try await JmSessionController.shared.perform(
+            id: .init(username: account.username, loggedInAt: account.loggedInAt),
+            restore: {
+                let base = credential.baseURL?.nonEmptyValue ?? bases[0]
+                let cookies = HTTPCookieStorage.makeEphemeral()
+                if bases.contains(base) || credential.password?.nonEmptyValue == nil {
+                    for cookie in credential.cookies.compactMap(\.httpCookie) {
+                        cookies.setCookie(cookie)
+                    }
+                }
+                return JmSession(baseURL: base, userID: credential.profile?.username, cookies: cookies)
+            },
+            login: {
+                guard let password = credential.password?.nonEmptyValue else { throw JmSessionExpired() }
+                return try await jmLogin(username: account.username, password: password)
+            },
+            request: { session in
+                try await jmJSON(path: path, cookies: session.cookies, baseURL: session.baseURL)
+            }
+        )
     }
 
-    func jmLogin(username: String, password: String, cookies: HTTPCookieStorage) async throws -> String {
-        let body = "username=\(username.urlEncoded)&password=\(password.urlEncoded)"
+    func jmLogin(username: String, password: String) async throws -> JmSession {
+        let body = JmSession.loginBody(username: username, password: password)
         var lastError: Error?
         for baseURL in jmBaseURLs {
+            let cookies = HTTPCookieStorage.makeEphemeral()
             do {
                 guard let json = try await jmJSON(path: "login", method: "POST", body: body, cookies: cookies, baseURL: baseURL) as? [String: Any],
-                      let username = jmString(json["username"]),
-                      !username.isEmpty else {
+                      let username = jmString(json["username"]), !username.isEmpty else {
                     throw WatchComicAPIError.invalidResponse("JMComic 登录响应缺少用户信息。")
                 }
-                return baseURL
+                let session = JmSession(baseURL: baseURL, userID: jmString(json["uid"]), cookies: cookies)
+                guard session.hasAVS else { throw WatchComicAPIError.invalidResponse("JMComic 登录未返回会话。") }
+                return session
+            } catch where error.isTaskCancellation || error is JmSessionExpired {
+                throw error
             } catch {
                 lastError = error
             }
@@ -522,6 +529,7 @@ private extension WatchComicAPIClient {
         guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw WatchComicAPIError.invalidResponse("JMComic 响应不是 JSON 对象。")
         }
+        if JmSession.rejected(envelope) { throw JmSessionExpired() }
         guard let encrypted = envelope["data"] as? String, !encrypted.isEmpty else {
             if let dataList = envelope["data"] as? [Any], dataList.isEmpty {
                 throw WatchComicAPIError.invalidResponse("JMComic 返回空数据。")
@@ -1690,6 +1698,7 @@ private extension WatchComicAPIClient {
                 }
                 cookies.setCookies(HTTPCookie.cookies(withResponseHeaderFields: fields, for: url), for: url, mainDocumentURL: url)
             }
+            if httpResponse.statusCode == 401, cookies != nil { throw JmSessionExpired() }
             if httpResponse.statusCode == 405, let methodNotAllowedMessage {
                 throw WatchComicAPIError.server(methodNotAllowedMessage)
             }

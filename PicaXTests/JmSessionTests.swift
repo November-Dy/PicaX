@@ -19,6 +19,52 @@ final class JmSessionTests: XCTestCase {
         XCTAssertEqual(folders.map(\.id), ["0", "42"])
     }
 
+    func testRevokedSessionRenewsOnceAndPersistsReplacement() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [JmSessionURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let service = ComicContentService(session: session)
+        let base = try XCTUnwrap(service.jmBaseURLs.first)
+        var credential = PlatformCredential.empty
+        credential.baseURL = base
+        credential.cookies = [StoredHTTPCookie(name: "AVS", value: "revoked", domain: URL(string: base)!.host!)]
+        credential.password = "example"
+        credential.source = .api
+        let account = PlatformAccount(platform: .jmComic, username: "member", credential: credential)
+
+        let controller = JmSessionController.shared
+        let previous = controller.onUpdate
+        defer { controller.onUpdate = previous; controller.reset() }
+        var updates = [String]()
+        controller.onUpdate = { id, session in
+            XCTAssertEqual(id.loggedInAt, account.loggedInAt)
+            updates += session.activeCookies.filter { $0.name == "AVS" }.map(\.value)
+        }
+        for _ in 0..<2 {
+            let folders = try await service.loadJmComicFavoriteFolders(account: account)
+            XCTAssertEqual(folders.last?.id, "42")
+        }
+        XCTAssertEqual(updates, ["member-session"])
+    }
+
+    func testCookieOnlySessionReportsExpiryWithoutPasswordLogin() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [JmSessionURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let service = ComicContentService(session: session)
+        let base = try XCTUnwrap(service.jmBaseURLs.first)
+        var credential = PlatformCredential.empty
+        credential.baseURL = base
+        credential.cookies = [StoredHTTPCookie(name: "AVS", value: "revoked-in-json", domain: URL(string: base)!.host!)]
+        let account = PlatformAccount(platform: .jmComic, username: "cookie", credential: credential)
+        do {
+            _ = try await service.loadJmComicFavoriteFolders(account: account)
+            XCTFail("Expected a login prompt")
+        } catch is JmSessionExpired {}
+    }
+
     func testEphemeralCookieStoresKeepAccountsIsolated() throws {
         let url = try XCTUnwrap(URL(string: "https://www.cdnhjk.net/"))
         let first = HTTPCookieStorage.makeEphemeral()
@@ -84,7 +130,8 @@ private nonisolated final class JmSessionURLProtocol: URLProtocol, @unchecked Se
                       request.value(forHTTPHeaderField: "Cookie")?.contains("AVS=member-session") == true {
                 payload = ["folder_list": [["FID": "42", "name": "My favorites"]]]
             } else {
-                let response = HTTPURLResponse(url: url, statusCode: 401, httpVersion: nil, headerFields: headers)!
+                let status = request.value(forHTTPHeaderField: "Cookie")?.contains("AVS=revoked-in-json") == true ? 200 : 401
+                let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)!
                 client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
                 client?.urlProtocol(self, didLoad: Data(#"{"code":401,"errorMsg":"請先登入會員"}"#.utf8))
                 client?.urlProtocolDidFinishLoading(self)

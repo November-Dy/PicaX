@@ -23,6 +23,24 @@ final class WatchAccountSyncStore: NSObject, ObservableObject {
     override init() {
         snapshot = Self.loadSnapshot()
         super.init()
+        JmSessionController.shared.onUpdate = { [weak self] id, session in
+            self?.saveJmSession(for: id, session: session)
+        }
+    }
+
+    private func saveJmSession(for id: JmSessionController.Identity, session: JmSession) {
+        guard let index = snapshot.platformAccounts.firstIndex(where: {
+            $0.platformID == WatchComicPlatform.jmComic.id && $0.username == id.username && $0.loggedInAt == id.loggedInAt
+        }) else { return }
+        var credential = snapshot.platformAccounts[index].credential
+        credential.baseURL = session.baseURL
+        credential.cookies = session.activeCookies.map {
+            WatchStoredHTTPCookie(name: $0.name, value: $0.value, domain: $0.domain, path: $0.path,
+                                  expiresDate: $0.expiresDate, isSecure: $0.isSecure)
+        }
+        guard credential != snapshot.platformAccounts[index].credential else { return }
+        snapshot.platformAccounts[index].credential = credential
+        persist(snapshot)
     }
 
     func activate() {
@@ -209,6 +227,9 @@ final class WatchAccountSyncStore: NSObject, ObservableObject {
             deletions: snapshot.readingHistoryDeletions
         )
         mergedSnapshot.readingHistoryDeletions = readingHistoryStore.loadDeletions()
+        if snapshot.account(for: .jmComic) != self.snapshot.account(for: .jmComic) {
+            JmSessionController.shared.reset()
+        }
         self.snapshot = mergedSnapshot
         lastErrorMessage = nil
         persist(mergedSnapshot)

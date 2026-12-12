@@ -132,7 +132,7 @@ struct ComicContentService: Sendable {
             try await togglePicacgComicLike(item: item, account: account)
         case .jmComic:
             if isLiked {
-                try await likeJmComic(item: item)
+                try await likeJmComic(item: item, account: account)
             }
         case .nhentai, .eHentai, .htManga, .hitomi, .local:
             throw ComicContentError.unsupported("\(item.platformTitle) 当前没有可用点赞接口。")
@@ -239,8 +239,7 @@ struct ComicContentService: Sendable {
         case .eHentai:
             throw ComicContentError.loginRequired("E-Hentai 账号校验需要网页登录或 Cookie 登录。")
         case .jmComic:
-            let cookies = HTTPCookieStorage.makeEphemeral()
-            let loginInfo = try await jmLoginInfo(username: trimmedUsername, password: trimmedPassword, cookies: cookies)
+            let loginInfo = try await jmLogin(username: trimmedUsername, password: trimmedPassword)
             let account = PlatformAccount(
                 platform: platform,
                 username: trimmedUsername,
@@ -249,7 +248,7 @@ struct ComicContentService: Sendable {
                     refreshToken: nil,
                     tokenType: nil,
                     password: trimmedPassword,
-                    cookies: storedCookies(from: cookies, baseURLs: [loginInfo.baseURL]),
+                    cookies: loginInfo.activeCookies.map(StoredHTTPCookie.init(cookie:)),
                     userAgent: nil,
                     baseURL: loginInfo.baseURL,
                     source: .api,
@@ -640,24 +639,20 @@ struct ComicContentService: Sendable {
         guard let account else {
             throw ComicContentError.loginRequired("JMComic 签到需要先登录平台账号。")
         }
-        let context = try await jmAuthenticatedContext(account: account)
-        let cookies = context.cookies
-        let loginInfo = context.loginInfo
-        guard let userID = loginInfo.userID, !userID.isEmpty else {
+        guard let userID = account.credential.profile?.username, !userID.isEmpty else {
             throw ComicContentError.invalidResponse("JMComic 登录响应缺少用户 ID。")
         }
-        guard let daily = try await jmJSON(path: "daily?user_id=\(userID.urlEncoded)", cookies: cookies, baseURL: loginInfo.baseURL) as? [String: Any] else {
+        guard let daily = try await jmAccountJSON(account: account, path: "daily?user_id=\(userID.urlEncoded)") as? [String: Any] else {
             throw ComicContentError.invalidResponse("JMComic 签到响应不是对象。")
         }
         guard let dailyID = jmString(daily["daily_id"]), !dailyID.isEmpty else {
             throw ComicContentError.invalidResponse("JMComic 签到响应缺少 daily_id。")
         }
-        guard let result = try await jmJSON(
+        guard let result = try await jmAccountJSON(
+            account: account,
             path: "daily_chk",
             method: "POST",
-            body: "user_id=\(userID.urlEncoded)&daily_id=\(dailyID.urlEncoded)&",
-            cookies: cookies,
-            baseURL: loginInfo.baseURL
+            body: "user_id=\(userID.urlEncoded)&daily_id=\(dailyID.urlEncoded)&"
         ) as? [String: Any] else {
             throw ComicContentError.invalidResponse("JMComic 签到结果不是对象。")
         }
@@ -901,11 +896,6 @@ struct PicacgChapterInfo {
     let id: String
     let title: String
     let order: String
-}
-
-struct JmLoginInfo {
-    let baseURL: String
-    let userID: String?
 }
 
 enum NhentaiTagNameCacheWarmupService {

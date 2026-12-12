@@ -499,7 +499,7 @@ private struct JmComicSourceFeatureSection: View {
             }
             .disabled(autoSelectAPIEndpoint)
             .onAppear { normalizeAPISelection() }
-            .onChange(of: customAPIBaseURLs) { _ in normalizeAPISelection() }
+            .picaxOnChange(of: customAPIBaseURLs) { _, _ in normalizeAPISelection() }
 
             if !customAPIBaseURLs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(customAPIBaseURLs)
