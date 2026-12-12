@@ -276,6 +276,52 @@ struct ComicContentService: Sendable {
         return !loginRequiredMarkers.contains { html.contains($0) }
     }
 
+    func verifyCookieAccount(_ account: PlatformAccount) async throws -> PlatformAccount {
+        switch account.platform {
+        case .eHentai:
+            return try await verifyEhentaiCookieAccount(account)
+        case .nhentai:
+            if account.credential.token?.isEmpty == false {
+                _ = try await loadNhentaiFavorites(account: account, page: 1)
+                return account
+            }
+            guard let url = URL(string: "\(PlatformFeatureSettings.frontendBaseURL(for: .nhentai))/favorites/") else {
+                throw ComicContentError.invalidURL("nhentai favorites verify")
+            }
+            var headers = webHeaders(referer: PlatformFeatureSettings.frontendBaseURL(for: .nhentai), userAgent: account.credential.userAgent)
+            let cookieHeader = nhentaiCookieHeader(account: account)
+            if !cookieHeader.isEmpty {
+                headers["Cookie"] = cookieHeader
+            }
+            let html = try await requestString(url: url, headers: headers)
+            guard !html.localizedCaseInsensitiveContains("name=\"username\""),
+                  !html.localizedCaseInsensitiveContains("/login/") || html.localizedCaseInsensitiveContains("/logout") else {
+                throw PlatformCookieLoginError.invalidCredentials("NHentai Cookie 已失效，请重新获取 access_token 或 sessionid。")
+            }
+            return account
+        case .htManga:
+            let base = htMangaBaseURL
+            let storage = try htMangaCookieStorage(account: account)
+            guard let url = URL(string: "\(base)/users.html") else {
+                throw ComicContentError.invalidURL("htmanga verify")
+            }
+            let html = try await requestString(
+                url: url,
+                headers: webHeaders(referer: base, userAgent: account.credential.userAgent),
+                cookies: storage
+            )
+            guard Self.isAuthenticatedHtMangaUserPage(html) else {
+                throw PlatformCookieLoginError.invalidCredentials("绅士漫画 Cookie 已失效或未登录，请重新获取。")
+            }
+            return account
+        case .jmComic:
+            _ = try await loadJmComicFavoriteFolders(account: account)
+            return account
+        case .hitomi, .picacg, .local:
+            return account
+        }
+    }
+
     func validateCookieLogin(
         platform: ComicPlatform,
         entries: [ParsedCookieEntry],
@@ -333,49 +379,7 @@ struct ComicContentService: Sendable {
             return account
         }
 
-        switch platform {
-        case .eHentai:
-            return try await verifyEhentaiCookieAccount(account)
-        case .nhentai:
-            if account.credential.token?.isEmpty == false {
-                _ = try await loadNhentaiFavorites(account: account, page: 1)
-                return account
-            }
-            guard let url = URL(string: "\(PlatformFeatureSettings.frontendBaseURL(for: .nhentai))/favorites/") else {
-                throw ComicContentError.invalidURL("nhentai favorites verify")
-            }
-            var headers = webHeaders(referer: PlatformFeatureSettings.frontendBaseURL(for: .nhentai), userAgent: account.credential.userAgent)
-            let cookieHeader = nhentaiCookieHeader(account: account)
-            if !cookieHeader.isEmpty {
-                headers["Cookie"] = cookieHeader
-            }
-            let html = try await requestString(url: url, headers: headers)
-            guard !html.localizedCaseInsensitiveContains("name=\"username\""),
-                  !html.localizedCaseInsensitiveContains("/login/") || html.localizedCaseInsensitiveContains("/logout") else {
-                throw PlatformCookieLoginError.invalidCredentials("NHentai Cookie 已失效，请重新获取 access_token 或 sessionid。")
-            }
-            return account
-        case .htManga:
-            let base = htMangaBaseURL
-            let storage = try htMangaCookieStorage(account: account)
-            guard let url = URL(string: "\(base)/users.html") else {
-                throw ComicContentError.invalidURL("htmanga verify")
-            }
-            let html = try await requestString(
-                url: url,
-                headers: webHeaders(referer: base, userAgent: account.credential.userAgent),
-                cookies: storage
-            )
-            guard Self.isAuthenticatedHtMangaUserPage(html) else {
-                throw PlatformCookieLoginError.invalidCredentials("绅士漫画 Cookie 已失效或未登录，请重新获取。")
-            }
-            return account
-        case .jmComic:
-            _ = try await loadJmComicFavoriteFolders(account: account)
-            return account
-        case .hitomi, .picacg, .local:
-            return account
-        }
+        return try await verifyCookieAccount(account)
     }
 
     func loadDetail(item: ComicListItem, account: PlatformAccount?) async throws -> ComicDetailInfo {
