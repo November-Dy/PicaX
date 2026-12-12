@@ -174,7 +174,7 @@ struct PlatformWebLoginPage: View {
         let accountUserAgent = PlatformWebUserAgent.normalized(userAgent)
 
         switch platform {
-        case .local:
+        case .copyManga, .local:
             throw PlatformWebLoginError.notReady
         case .picacg:
             guard let token = tokenCookie?.value, !token.isEmpty else {
@@ -288,7 +288,7 @@ private extension ComicPlatform {
             "请在网页中完成登录。"
         case .eHentai:
             "请在网页中完成登录。"
-        case .jmComic, .htManga, .hitomi, .local:
+        case .jmComic, .htManga, .hitomi, .copyManga, .local:
             "登录完成后点“完成”保存。"
         }
     }
@@ -326,7 +326,7 @@ private extension ComicPlatform {
             hosts.append(host.lowercased())
         }
         switch self {
-        case .local:
+        case .copyManga, .local:
             break
         case .picacg:
             hosts.append("picacomic.com")

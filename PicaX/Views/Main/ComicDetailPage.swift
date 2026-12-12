@@ -735,7 +735,7 @@ private extension ComicDetailInfo {
         }
 
         switch item.platform {
-        case .picacg, .jmComic, .nhentai, .hitomi:
+        case .picacg, .jmComic, .nhentai, .hitomi, .copyManga:
             let subtitle = item.subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
             return subtitle.isEmpty ? nil : subtitle
         case .eHentai, .htManga, .local:

@@ -35,6 +35,8 @@ struct ComicContentService: Sendable {
             return try await loadNhentaiExplore(entry: entry, page: page)
         case .eHentai:
             return try await loadEhentaiExplore(entry: entry, page: page, account: account)
+        case .copyManga:
+            return try await copyMangaItems(entry == .latest ? .latest : .popular, page: page)
         case .htManga:
             return try await loadHtMangaExplore(entry: entry, page: page)
         case .jmComic:
@@ -67,8 +69,8 @@ struct ComicContentService: Sendable {
             return try await loadHtMangaFavorites(account: account, folderID: folder?.id, page: page)
         case .jmComic:
             return try await loadJmComicFavorites(account: account, folderID: folder?.id, page: page)
-        case .hitomi, .local:
-            throw ComicContentError.unsupported("Hitomi 没有平台收藏接口。")
+        case .hitomi, .copyManga, .local:
+            throw ComicContentError.unsupported("\(account.platform.title) 没有平台收藏接口。")
         }
     }
 
@@ -92,7 +94,7 @@ struct ComicContentService: Sendable {
         switch platform {
         case .picacg, .nhentai, .eHentai, .jmComic, .htManga:
             true
-        case .hitomi, .local:
+        case .hitomi, .copyManga, .local:
             false
         }
     }
@@ -101,7 +103,7 @@ struct ComicContentService: Sendable {
         switch platform {
         case .eHentai, .jmComic, .htManga:
             true
-        case .picacg, .nhentai, .hitomi, .local:
+        case .picacg, .nhentai, .hitomi, .copyManga, .local:
             false
         }
     }
@@ -110,7 +112,7 @@ struct ComicContentService: Sendable {
         switch platform {
         case .picacg, .jmComic:
             true
-        case .nhentai, .eHentai, .htManga, .hitomi, .local:
+        case .nhentai, .eHentai, .htManga, .hitomi, .copyManga, .local:
             false
         }
     }
@@ -121,7 +123,7 @@ struct ComicContentService: Sendable {
             true
         case .eHentai:
             true
-        case .nhentai, .htManga, .hitomi, .local:
+        case .nhentai, .htManga, .hitomi, .copyManga, .local:
             false
         }
     }
@@ -134,7 +136,7 @@ struct ComicContentService: Sendable {
             if isLiked {
                 try await likeJmComic(item: item, account: account)
             }
-        case .nhentai, .eHentai, .htManga, .hitomi, .local:
+        case .nhentai, .eHentai, .htManga, .hitomi, .copyManga, .local:
             throw ComicContentError.unsupported("\(item.platformTitle) 当前没有可用点赞接口。")
         }
     }
@@ -159,7 +161,7 @@ struct ComicContentService: Sendable {
             return try await loadJmComicFavoriteFolders(account: account)
         case .htManga:
             return try await loadHtMangaFavoriteFolders(account: account)
-        case .hitomi, .local:
+        case .hitomi, .copyManga, .local:
             throw ComicContentError.unsupported("\(platform.title) 当前没有可用平台收藏写入接口。")
         }
     }
@@ -176,7 +178,7 @@ struct ComicContentService: Sendable {
             try await addJmComicFavorite(item: item, folderID: folder.id, account: account)
         case .htManga:
             try await addHtMangaFavorite(item: item, folderID: folder.id, account: account)
-        case .hitomi, .local:
+        case .hitomi, .copyManga, .local:
             throw ComicContentError.unsupported("\(item.platformTitle) 当前没有可用平台收藏写入接口。")
         }
     }
@@ -260,8 +262,8 @@ struct ComicContentService: Sendable {
                 _ = try? await jmComicCheckIn(account: account)
             }
             return account
-        case .hitomi, .local:
-            throw ComicContentError.unsupported("Hitomi 没有账号密码登录接口。")
+        case .hitomi, .copyManga, .local:
+            throw ComicContentError.unsupported("\(platform.title) 没有账号密码登录接口。")
         }
     }
 
@@ -363,7 +365,7 @@ struct ComicContentService: Sendable {
         case .jmComic:
             _ = try await loadJmComicFavoriteFolders(account: account)
             return account
-        case .hitomi, .picacg, .local:
+        case .hitomi, .picacg, .copyManga, .local:
             return account
         }
     }
@@ -376,6 +378,8 @@ struct ComicContentService: Sendable {
             return try await loadNhentaiDetail(item: item)
         case .eHentai:
             return try await loadEhentaiDetail(item: item, account: account)
+        case .copyManga:
+            return try await loadCopyMangaDetail(item: item)
         case .htManga:
             return try await loadHtMangaDetail(item: item)
         case .jmComic:
@@ -406,6 +410,8 @@ struct ComicContentService: Sendable {
             return try await searchNhentai(query: searchKeywordByTranslatingChineseTerms(tag.query, for: .nhentai), page: page)
         case .eHentai:
             return try await searchEhentai(query: searchKeywordByTranslatingChineseTerms(tag.query, for: .eHentai), page: page, account: account)
+        case .copyManga:
+            return try await copyMangaItems(.fromQuery(tag.query), page: page)
         case .htManga:
             return try await searchHtManga(tag: tag, page: page)
         case .jmComic:
@@ -437,6 +443,8 @@ struct ComicContentService: Sendable {
         case .eHentai:
             let translatedKeyword = searchKeywordByTranslatingChineseTerms(trimmed, for: platform)
             return try await searchEhentai(query: resolvedOptions.keyword(translatedKeyword, for: platform), page: page, account: account)
+        case .copyManga:
+            return try await copyMangaItems(.fromQuery(trimmed), page: page)
         case .htManga:
             let tag = ComicTagReference(title: trimmed, query: trimmed, platform: platform, urlString: nil)
             return try await searchHtManga(tag: tag, page: page)
@@ -464,7 +472,7 @@ struct ComicContentService: Sendable {
             return NhentaiTagSuggestionService.searchQueryByTranslatingChineseTerms(keyword)
         case .eHentai:
             return EhTagTranslationService.searchQueryByTranslatingChineseTerms(keyword)
-        case .picacg, .htManga, .jmComic, .hitomi, .local:
+        case .picacg, .htManga, .jmComic, .hitomi, .copyManga, .local:
             return keyword
         }
     }
@@ -473,6 +481,8 @@ struct ComicContentService: Sendable {
         switch platform {
         case .picacg:
             return try await loadPicacgCategories(account: account)
+        case .copyManga:
+            return try await loadCopyMangaCategories()
         default:
             return defaultCategories(platform: platform)
         }
@@ -488,7 +498,7 @@ struct ComicContentService: Sendable {
             return try await loadEhentaiComments(item: item, account: account)
         case .jmComic:
             return try await loadJmComicComments(item: item, page: page)
-        case .htManga, .hitomi, .local:
+        case .htManga, .hitomi, .copyManga, .local:
             throw ComicContentError.unsupported("\(item.platformTitle) 没有可用评论接口。")
         }
     }
@@ -497,7 +507,7 @@ struct ComicContentService: Sendable {
         switch platform {
         case .picacg, .nhentai, .eHentai, .jmComic:
             true
-        case .htManga, .hitomi, .local:
+        case .htManga, .hitomi, .copyManga, .local:
             false
         }
     }
@@ -515,7 +525,7 @@ struct ComicContentService: Sendable {
             return try await loadJmComicChapterComments(chapter: chapter, page: page)
         case .nhentai, .eHentai:
             return try await loadComments(item: item, account: account, page: page)
-        case .htManga, .hitomi, .local:
+        case .htManga, .hitomi, .copyManga, .local:
             throw ComicContentError.unsupported("\(item.platformTitle) 没有可用章节评论接口。")
         }
     }
@@ -529,6 +539,8 @@ struct ComicContentService: Sendable {
             urls = try await loadNhentaiImages(item: item)
         case .eHentai:
             urls = try await loadEhentaiImages(item: item, account: account)
+        case .copyManga:
+            urls = try await copyManga.images(id: item.id, chapterID: chapter.id)
         case .htManga:
             urls = try await loadHtMangaImages(item: item)
         case .jmComic:
@@ -598,7 +610,7 @@ struct ComicContentService: Sendable {
             try await postEhentaiComment(item: item, content: trimmed, account: account)
         case .jmComic:
             try await postJmComicComment(item: item, content: trimmed, account: account)
-        case .nhentai, .htManga, .hitomi, .local:
+        case .nhentai, .htManga, .hitomi, .copyManga, .local:
             throw ComicContentError.unsupported("\(item.platformTitle) 当前不支持发送评论。")
         }
     }

@@ -8,6 +8,7 @@ enum ComicPlatform: String, CaseIterable, Codable, Identifiable, Sendable {
     case eHentai
     case hitomi
     case htManga
+    case copyManga
     case local
 
     nonisolated static var onlinePlatforms: [ComicPlatform] { allCases.filter { $0 != .local } }
@@ -45,6 +46,8 @@ enum ComicPlatform: String, CaseIterable, Codable, Identifiable, Sendable {
             "Hitomi"
         case .local:
             "本地导入"
+        case .copyManga:
+            "拷贝漫画"
         case .htManga:
             "绅士漫画"
         }
@@ -64,6 +67,8 @@ enum ComicPlatform: String, CaseIterable, Codable, Identifiable, Sendable {
             "Hitomi 浏览状态"
         case .local:
             "设备中的漫画文件"
+        case .copyManga:
+            "公开漫画与章节"
         case .htManga:
             "绅士漫画账号"
         }
@@ -84,7 +89,7 @@ enum ComicPlatform: String, CaseIterable, Codable, Identifiable, Sendable {
         switch self {
         case .eHentai, .nhentai, .htManga, .jmComic, .hitomi:
             true
-        case .picacg, .local:
+        case .picacg, .copyManga, .local:
             false
         }
     }
@@ -93,14 +98,14 @@ enum ComicPlatform: String, CaseIterable, Codable, Identifiable, Sendable {
         switch self {
         case .eHentai, .nhentai, .htManga, .jmComic:
             true
-        case .hitomi, .picacg, .local:
+        case .hitomi, .picacg, .copyManga, .local:
             false
         }
     }
 
     var loginWebsite: String? {
         switch self {
-        case .picacg, .jmComic, .local:
+        case .picacg, .jmComic, .copyManga, .local:
             nil
         case .nhentai:
             "\(PlatformFeatureSettings.frontendBaseURL(for: .nhentai))/login/?next=/"
@@ -127,6 +132,8 @@ enum ComicPlatform: String, CaseIterable, Codable, Identifiable, Sendable {
             "h.circle"
         case .local:
             "folder.circle"
+        case .copyManga:
+            "c.circle"
         case .htManga:
             "book.circle"
         }
@@ -145,6 +152,8 @@ enum ComicPlatform: String, CaseIterable, Codable, Identifiable, Sendable {
         case .hitomi:
             .blue
         case .local:
+            .indigo
+        case .copyManga:
             .indigo
         case .htManga:
             .teal

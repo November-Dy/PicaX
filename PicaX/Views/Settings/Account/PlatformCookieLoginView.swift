@@ -449,7 +449,7 @@ struct PlatformCookieLoginView: View {
             "PHPSESSID=...; remember=..."
         case .hitomi:
             "name=value; name2=value2"
-        case .picacg, .local:
+        case .picacg, .copyManga, .local:
             "name=value"
         }
     }
@@ -466,7 +466,7 @@ struct PlatformCookieLoginView: View {
             "请粘贴在绅士漫画网页登录后获得的完整 Cookie（如 PHPSESSID 等）。"
         case .hitomi:
             "可粘贴用于浏览的站点 Cookie（如 cf_clearance 等）。"
-        case .picacg, .local:
+        case .picacg, .copyManga, .local:
             "当前平台不支持 Cookie 登录。"
         }
     }

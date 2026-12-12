@@ -36,6 +36,7 @@ alt="Get it on GitHub" align="center" height="80" /></a>
 - E-Hentai / ExHentai
 - Hitomi
 - 绅士漫画
+- 拷贝漫画（主应用与 Apple Watch 均可浏览公开作品、搜索、按题材筛选和分章阅读，主应用支持本地收藏和下载）
 
 ## 已有功能
 

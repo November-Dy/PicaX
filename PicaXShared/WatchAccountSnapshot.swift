@@ -466,6 +466,7 @@ nonisolated enum WatchComicPlatform: String, CaseIterable, Codable, Identifiable
     case eHentai
     case hitomi
     case htManga
+    case copyManga
 
     var id: String { rawValue }
 
@@ -481,6 +482,8 @@ nonisolated enum WatchComicPlatform: String, CaseIterable, Codable, Identifiable
             "E-Hentai"
         case .hitomi:
             "Hitomi"
+        case .copyManga:
+            "拷贝漫画"
         case .htManga:
             "绅士漫画"
         }
@@ -498,6 +501,8 @@ nonisolated enum WatchComicPlatform: String, CaseIterable, Codable, Identifiable
             "E-Hentai 网页登录"
         case .hitomi:
             "Hitomi 浏览状态"
+        case .copyManga:
+            "公开漫画与章节"
         case .htManga:
             "绅士漫画账号"
         }
@@ -515,6 +520,8 @@ nonisolated enum WatchComicPlatform: String, CaseIterable, Codable, Identifiable
             "e.circle"
         case .hitomi:
             "h.circle"
+        case .copyManga:
+            "c.circle"
         case .htManga:
             "book.circle"
         }
@@ -532,6 +539,8 @@ nonisolated enum WatchComicPlatform: String, CaseIterable, Codable, Identifiable
             "purple"
         case .hitomi:
             "blue"
+        case .copyManga:
+            "indigo"
         case .htManga:
             "teal"
         }
@@ -541,14 +550,14 @@ nonisolated enum WatchComicPlatform: String, CaseIterable, Codable, Identifiable
         switch self {
         case .picacg, .jmComic, .nhentai, .eHentai, .htManga:
             true
-        case .hitomi:
+        case .hitomi, .copyManga:
             false
         }
     }
 
     var discoveryEntries: [WatchDiscoveryKind] {
         switch self {
-        case .nhentai, .eHentai, .htManga:
+        case .nhentai, .eHentai, .htManga, .copyManga:
             [.latest, .ranking]
         case .picacg, .jmComic, .hitomi:
             [.random, .latest, .ranking]

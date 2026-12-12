@@ -180,7 +180,7 @@ struct WatchSearchOptions: Equatable, Sendable {
             nhentaiSort
         case .jmComic:
             jmComicSort
-        case .eHentai, .htManga, .hitomi:
+        case .eHentai, .htManga, .hitomi, .copyManga:
             ""
         }
     }
@@ -193,7 +193,7 @@ struct WatchSearchOptions: Equatable, Sendable {
             nhentaiSort = value
         case .jmComic:
             jmComicSort = value
-        case .eHentai, .htManga, .hitomi:
+        case .eHentai, .htManga, .hitomi, .copyManga:
             break
         }
     }
@@ -215,7 +215,7 @@ struct WatchSearchOptions: Equatable, Sendable {
             nhentaiSort != "date" || nhentaiLanguage != nil
         case .jmComic:
             jmComicSort != "mr"
-        case .eHentai, .htManga, .hitomi:
+        case .eHentai, .htManga, .hitomi, .copyManga:
             false
         }
     }
@@ -282,7 +282,7 @@ extension WatchComicPlatform {
                 WatchSearchSortChoice(value: "mp", title: "最多图片"),
                 WatchSearchSortChoice(value: "tf", title: "最多喜欢")
             ]
-        case .eHentai, .htManga, .hitomi:
+        case .eHentai, .htManga, .hitomi, .copyManga:
             []
         }
     }

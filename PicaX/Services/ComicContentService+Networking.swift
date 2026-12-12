@@ -140,7 +140,7 @@ extension ComicContentService {
 
     func defaultCategories(platform: ComicPlatform) -> [ComicCategoryItem] {
         switch platform {
-        case .picacg, .local:
+        case .picacg, .copyManga, .local:
             return []
         case .jmComic:
             return [

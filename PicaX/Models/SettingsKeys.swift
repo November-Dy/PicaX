@@ -619,6 +619,8 @@ enum PlatformFeatureSettings {
             "https://hitomi.la"
         case .local:
             ""
+        case .copyManga:
+            "https://www.2026copy.com"
         case .htManga:
             HtMangaGallery.defaultBaseURL
         }

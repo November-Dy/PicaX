@@ -8,6 +8,10 @@ struct WatchComicAPIClient: Sendable {
         self.session = session
     }
 
+    var copyManga: CopyMangaClient {
+        CopyMangaClient { [session] request in try await session.data(for: request) }
+    }
+
     func loadExplore(platform: WatchComicPlatform, kind: WatchDiscoveryKind, account: WatchPlatformAccount?, page: Int = 1) async throws -> [WatchComicItem] {
         switch platform {
         case .picacg:
@@ -20,6 +24,9 @@ struct WatchComicAPIClient: Sendable {
             return try await loadEhentaiExplore(kind: kind, page: page)
         case .hitomi:
             return try await loadHitomiExplore(kind: kind, page: page)
+        case .copyManga:
+            guard kind != .random else { throw WatchComicAPIError.unsupported("拷贝漫画没有随机入口。") }
+            return try await copyMangaItems(kind == .latest ? .latest : .popular, page: page)
         case .htManga:
             return try await loadHtMangaExplore(kind: kind, page: page)
         }
@@ -46,6 +53,8 @@ struct WatchComicAPIClient: Sendable {
             return try await searchEhentai(query: trimmed, page: page)
         case .hitomi:
             return try await searchHitomi(query: trimmed, page: page)
+        case .copyManga:
+            return try await copyMangaItems(.fromQuery(trimmed), page: page)
         case .htManga:
             return try await searchHtManga(query: trimmed, page: page)
         }
@@ -68,8 +77,8 @@ struct WatchComicAPIClient: Sendable {
             return try await loadEhentaiFavoriteFolders(account: account)
         case .htManga:
             return try await loadHtMangaFavoriteFolders(account: account)
-        case .hitomi:
-            throw WatchComicAPIError.unsupported("Hitomi 没有平台账号收藏接口。")
+        case .hitomi, .copyManga:
+            throw WatchComicAPIError.unsupported("\(platform.title) 没有平台账号收藏接口。")
         }
     }
 
@@ -88,8 +97,8 @@ struct WatchComicAPIClient: Sendable {
             return try await loadEhentaiFavorites(account: account, folderID: folder?.id, page: page)
         case .htManga:
             return try await loadHtMangaFavorites(account: account, folderID: folder?.id, page: page)
-        case .hitomi:
-            throw WatchComicAPIError.unsupported("Hitomi 没有平台账号收藏接口。")
+        case .hitomi, .copyManga:
+            throw WatchComicAPIError.unsupported("\(platform.title) 没有平台账号收藏接口。")
         }
     }
 
@@ -103,6 +112,8 @@ struct WatchComicAPIClient: Sendable {
             return Self.jmComicCategories
         case .hitomi:
             return Self.hitomiCategories
+        case .copyManga:
+            return try await loadCopyMangaCategories()
         case .htManga:
             return Self.htMangaCategories
         case .eHentai:
@@ -122,6 +133,8 @@ struct WatchComicAPIClient: Sendable {
             return try await searchEhentai(query: category.query, page: page)
         case .hitomi:
             return try await searchHitomi(query: category.query, page: page)
+        case .copyManga:
+            return try await copyMangaItems(.fromQuery(category.query), page: page)
         case .htManga:
             return try await searchHtManga(category: category, page: page)
         }
@@ -139,6 +152,8 @@ struct WatchComicAPIClient: Sendable {
             return try await loadEhentaiDetail(item: item)
         case .hitomi:
             return try await loadHitomiDetail(item: item)
+        case .copyManga:
+            return try await loadCopyMangaDetail(item: item)
         case .htManga:
             return try await loadHtMangaDetail(item: item)
         }
@@ -157,6 +172,8 @@ struct WatchComicAPIClient: Sendable {
             urls = try await loadEhentaiImages(item: item)
         case .hitomi:
             urls = try await loadHitomiImages(item: item)
+        case .copyManga:
+            urls = try await copyManga.images(id: item.id, chapterID: chapter.id)
         case .htManga:
             urls = try await loadHtMangaImages(item: item)
         }

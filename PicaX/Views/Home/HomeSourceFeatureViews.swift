@@ -37,6 +37,8 @@ struct HomeComicSourceRow: View {
             return "站点、原图、警告、Profile"
         case .hitomi:
             return "前端与图片数据域名"
+        case .copyManga:
+            return "公开浏览、前端与 API 地址"
         case .htManga:
             return "API 分流"
         }
@@ -60,13 +62,15 @@ struct HomeComicSourceFeaturePage: View {
     @AppStorage(PlatformFeatureSettingsKey.frontendBaseURL(.nhentai)) private var nhentaiFrontendURL = PlatformFeatureSettings.defaultFrontendBaseURL(for: .nhentai)
     @AppStorage(PlatformFeatureSettingsKey.frontendBaseURL(.eHentai)) private var ehentaiFrontendURL = PlatformFeatureSettings.defaultFrontendBaseURL(for: .eHentai)
     @AppStorage(PlatformFeatureSettingsKey.frontendBaseURL(.hitomi)) private var hitomiFrontendURL = PlatformFeatureSettings.defaultFrontendBaseURL(for: .hitomi)
+    @AppStorage(PlatformFeatureSettingsKey.frontendBaseURL(.copyManga)) private var copyMangaFrontendURL = PlatformFeatureSettings.defaultFrontendBaseURL(for: .copyManga)
+    @AppStorage(CopyMangaClient.apiSetting) private var copyMangaAPI = CopyMangaClient.defaultAPI
     @AppStorage(PlatformFeatureSettingsKey.frontendBaseURL(.htManga)) private var htMangaFrontendURL = PlatformFeatureSettings.defaultFrontendBaseURL(for: .htManga)
 
     @State private var message: SourceFeatureMessage?
 
     var body: some View {
         List {
-            if showsAccountSection {
+            if showsAccountSection && platform != .copyManga {
                 accountSection
             }
             frontendSection
@@ -84,6 +88,11 @@ struct HomeComicSourceFeaturePage: View {
                 EhentaiSourceFeatureSection(service: service, showMessage: showMessage)
             case .hitomi:
                 HitomiSourceFeatureSection(showMessage: showMessage)
+            case .copyManga:
+                Section("拷贝漫画 API") {
+                    urlField("API 地址", text: $copyMangaAPI, placeholder: CopyMangaClient.defaultAPI)
+                    Button("恢复默认 API 地址") { copyMangaAPI = CopyMangaClient.defaultAPI }
+                }
             case .htManga:
                 HtMangaSourceFeatureSection(service: service, showMessage: showMessage)
             }
@@ -101,6 +110,9 @@ struct HomeComicSourceFeaturePage: View {
         }
         .onDisappear {
             normalizeFrontendURL()
+            if platform == .copyManga {
+                copyMangaAPI = PlatformFeatureSettings.normalizedBaseURL(copyMangaAPI, fallback: CopyMangaClient.defaultAPI)
+            }
         }
     }
 
@@ -153,6 +165,8 @@ struct HomeComicSourceFeaturePage: View {
             Binding(get: { ehentaiFrontendURL }, set: { ehentaiFrontendURL = $0 })
         case .hitomi:
             Binding(get: { hitomiFrontendURL }, set: { hitomiFrontendURL = $0 })
+        case .copyManga:
+            $copyMangaFrontendURL
         case .htManga:
             Binding(get: { htMangaFrontendURL }, set: { htMangaFrontendURL = $0 })
         }

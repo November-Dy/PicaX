@@ -279,6 +279,18 @@ enum HomeToolLinkParser {
             return .success(nhentaiItem(id: id))
         }
 
+        if matchesHost(host, platform: .copyManga, defaults: ["2026copy.com", "www.2026copy.com"]) {
+            let parts = url.path.split(separator: "/")
+            guard parts.count >= 2, parts[0] == "comic" else {
+                return .failure(HomeToolLinkParseError(message: "不是有效的拷贝漫画链接"))
+            }
+            let id = String(parts[1])
+            return .success(ComicListItem(
+                id: id, platform: .copyManga, title: "拷贝漫画", subtitle: id,
+                coverURLString: "", tags: [], pageCount: nil, likesCount: nil, favoriteDate: nil
+            ))
+        }
+
         if matchesHost(host, platform: .hitomi, defaults: ["hitomi.la"]) {
             guard let id = firstNumber(in: url.absoluteString) else { return .failure(HomeToolLinkParseError(message: "不是有效的 Hitomi 链接")) }
             return .success(hitomiItem(id: id))

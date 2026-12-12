@@ -860,7 +860,7 @@ private struct ComicSearchAdvancedOptionsSheet: View {
             options.jmComicSort = "mr"
         case .eHentai:
             options.ehentaiLanguage = nil
-        case .htManga, .hitomi, .local:
+        case .htManga, .hitomi, .copyManga, .local:
             break
         }
     }
