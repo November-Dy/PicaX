@@ -417,7 +417,7 @@ extension ComicContentService {
     }
 
     func jmDecrypt(_ input: String, secret: String) throws -> String {
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = input.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
         guard let encrypted = Data(base64Encoded: trimmed) else {
             throw ComicContentError.invalidResponse("JMComic 域名数据不是有效 Base64。")
         }

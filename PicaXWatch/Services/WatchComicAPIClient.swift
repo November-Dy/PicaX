@@ -617,7 +617,7 @@ private extension WatchComicAPIClient {
             .components(separatedBy: .newlines)
             .map { normalizedBaseURL($0, fallback: "") }
             .filter { !$0.isEmpty && URL(string: $0)?.host != nil }
-        return uniqueBaseURLs(configured + ["https://www.cdnhjk.net", "https://www.cdngwc.cc", "https://www.cdngwc.net", "https://www.cdngwc.club", "https://www.cdnutc.me"])
+        return uniqueBaseURLs(configured + JmAPIConfiguration.defaultBaseURLs)
     }
 
     var jmImageBaseURL: String {

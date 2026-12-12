@@ -493,11 +493,13 @@ private struct JmComicSourceFeatureSection: View {
             Toggle("自动选择域名", isOn: $autoSelectAPIEndpoint)
 
             Picker("API 域名", selection: $apiEndpoint) {
-                ForEach(JmAPIEndpoint.allCases) { endpoint in
+                ForEach(JmAPIEndpoint.availableEndpoints) { endpoint in
                     Text(endpoint.title).tag(endpoint.rawValue)
                 }
             }
             .disabled(autoSelectAPIEndpoint)
+            .onAppear { normalizeAPISelection() }
+            .onChange(of: customAPIBaseURLs) { _ in normalizeAPISelection() }
 
             if !customAPIBaseURLs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(customAPIBaseURLs)
@@ -619,8 +621,14 @@ private struct JmComicSourceFeatureSection: View {
         JmImageEndpoint(rawValue: imageEndpoint) ?? .mspProxy3
     }
 
+    private func normalizeAPISelection() {
+        if !JmAPIEndpoint.availableEndpoints.contains(where: { $0.id == apiEndpoint }) {
+            apiEndpoint = JmAPIEndpoint.auto.rawValue
+        }
+    }
+
     private var jmAPIOptions: [SourceRouteSpeedOption] {
-        JmAPIEndpoint.allCases
+        JmAPIEndpoint.availableEndpoints
             .filter { $0 != .auto }
             .map { SourceRouteSpeedOption(id: $0.id, title: $0.title) }
     }
