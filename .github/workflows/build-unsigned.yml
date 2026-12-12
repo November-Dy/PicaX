@@ -55,7 +55,7 @@ jobs:
     name: Build unsigned artifacts
     needs: select_run
     if: needs.select_run.outputs.should_build == 'true'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 90
     permissions:
       contents: read
@@ -66,34 +66,20 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Select Xcode
+      - name: Check Duo build toolchain
+        shell: bash
         run: |
           set -euo pipefail
-
-          SELECTED_XCODE=""
-          for candidate in /Applications/Xcode_26.6.app /Applications/Xcode_26.6.0.app; do
-            if [ -d "$candidate" ]; then
-              SELECTED_XCODE="$candidate"
-              break
-            fi
-          done
-
-          if [ -z "$SELECTED_XCODE" ]; then
-            echo "::error::Xcode 26.6 is required because Swift 6.3.2 in Xcode 26.5 crashes while optimizing the iOS Release build."
-            exit 1
-          fi
-
-          sudo xcode-select -s "$SELECTED_XCODE/Contents/Developer"
-
-          XCODE_VERSION="$(xcodebuild -version)"
-          if [[ "$XCODE_VERSION" != Xcode\ 26.6* ]]; then
-            echo "::error::Expected Xcode 26.6, but selected: ${XCODE_VERSION//$'\n'/ }"
-            exit 1
-          fi
-
-          echo "$XCODE_VERSION"
+          xcodebuild -version
           swiftc --version
-          xcodebuild -showsdks
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iOS SDK $SDK_VERSION"
+          # Duo layout APIs require iOS 27.1 and Swift 6.4 (Xcode 27).
+          IFS=. read -r major minor _ <<< "$SDK_VERSION"
+          if (( major < 27 || (major == 27 && minor < 1) )); then
+            echo "::error::iPhone Duo requires the iOS 27.1 SDK or newer."
+            exit 1
+          fi
 
       - name: Resolve previous release
         id: release_range

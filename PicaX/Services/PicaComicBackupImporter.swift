@@ -615,7 +615,7 @@ enum PicaComicBackupImporter {
             return value.removingPrefix("Ht")
         case .nhentai:
             return firstNumber(in: value) ?? value.removingPrefix("nhentai")
-        case .picacg, .eHentai, .local:
+        case .picacg, .eHentai, .copyManga, .local:
             return value
         }
     }
@@ -635,7 +635,7 @@ enum PicaComicBackupImporter {
         case .htManga:
             let tagGroups = (json["comic"] as? [String: Any])?["tags"] as? [String: Any] ?? [:]
             return Array(tagGroups.keys)
-        case .local:
+        case .copyManga, .local:
             return []
         case .nhentai:
             return stringArray(json["tags"]) ?? []
@@ -673,7 +673,7 @@ enum PicaComicBackupImporter {
         case .jmComic:
             let id = (json["comic"] as? [String: Any])?["id"] as? String ?? ""
             return id.isEmpty ? "" : "https://cdn-msp.jmapiproxyxxx.vip/media/albums/\(id)_3x4.jpg"
-        case .picacg, .local:
+        case .picacg, .copyManga, .local:
             return ""
         }
     }
@@ -713,7 +713,7 @@ enum PicaComicBackupImporter {
             return firstString(json, keys: ["token", "authorization", "access_token"]) ?? cookieValue(named: "token", in: cookies) ?? cookieValue(named: "access_token", in: cookies)
         case .nhentai:
             return cookieValue(named: "access_token", in: cookies)
-        case .jmComic, .eHentai, .hitomi, .htManga, .local:
+        case .jmComic, .eHentai, .hitomi, .htManga, .copyManga, .local:
             return nil
         }
     }
@@ -722,7 +722,7 @@ enum PicaComicBackupImporter {
         switch platform {
         case .nhentai:
             return cookieValue(named: "refresh_token", in: cookies)
-        case .picacg, .jmComic, .eHentai, .hitomi, .htManga, .local:
+        case .picacg, .jmComic, .eHentai, .hitomi, .htManga, .copyManga, .local:
             return nil
         }
     }
@@ -732,7 +732,7 @@ enum PicaComicBackupImporter {
         switch platform {
         case .nhentai:
             return "User"
-        case .picacg, .jmComic, .eHentai, .hitomi, .htManga, .local:
+        case .picacg, .jmComic, .eHentai, .hitomi, .htManga, .copyManga, .local:
             return nil
         }
     }
@@ -762,7 +762,7 @@ enum PicaComicBackupImporter {
             ["hitomi.la", ".hitomi.la"]
         case .picacg:
             ["picacomic.com", ".picacomic.com", "picaapi.picacomic.com", ".picaapi.picacomic.com"]
-        case .jmComic, .local:
+        case .jmComic, .copyManga, .local:
             []
         }
         guard !hosts.isEmpty else { return [] }

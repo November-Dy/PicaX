@@ -202,6 +202,8 @@ extension WatchComicPlatform {
             .purple
         case "blue":
             .blue
+        case "indigo":
+            .indigo
         case "teal":
             .teal
         default:

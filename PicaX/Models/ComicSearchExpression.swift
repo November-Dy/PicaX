@@ -17,7 +17,7 @@ nonisolated struct ComicSearchClause: Equatable, Hashable, Sendable {
         switch platform {
         case .nhentai, .eHentai:
             return terms.map(Self.quotedTag).joined(separator: " ")
-        case .picacg, .htManga, .jmComic, .hitomi, .local:
+        case .picacg, .htManga, .jmComic, .hitomi, .copyManga, .local:
             return terms.joined(separator: " ")
         }
     }

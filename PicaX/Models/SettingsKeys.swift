@@ -619,8 +619,10 @@ enum PlatformFeatureSettings {
             "https://hitomi.la"
         case .local:
             ""
+        case .copyManga:
+            "https://www.2026copy.com"
         case .htManga:
-            "https://www.wnacg.com"
+            HtMangaGallery.defaultBaseURL
         }
     }
 
@@ -677,20 +679,13 @@ enum JmAPIEndpoint: String, CaseIterable, Identifiable {
     }
 
     var baseURLString: String? {
-        switch self {
-        case .auto:
-            nil
-        case .cdnTwice:
-            "https://www.cdnhjk.net"
-        case .cdnSha:
-            "https://www.cdngwc.cc"
-        case .cdnAspa:
-            "https://www.cdngwc.net"
-        case .cdnNtr:
-            "https://www.cdngwc.club"
-        case .cdnUtc:
-            "https://www.cdnutc.me"
-        }
+        guard let index = dynamicIndex, Self.fallbackBaseURLs.indices.contains(index) else { return nil }
+        return Self.fallbackBaseURLs[index]
+    }
+
+    static var availableEndpoints: [Self] {
+        let count = max(PlatformFeatureSettings.jmAPIBaseURLs().count, fallbackBaseURLs.count)
+        return Array(allCases.prefix(count + 1))
     }
 
     var dynamicIndex: Int? {
@@ -711,7 +706,7 @@ enum JmAPIEndpoint: String, CaseIterable, Identifiable {
     }
 
     static var fallbackBaseURLs: [String] {
-        allCases.compactMap(\.baseURLString)
+        JmAPIConfiguration.defaultBaseURLs
     }
 }
 

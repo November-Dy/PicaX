@@ -12,13 +12,18 @@ struct PlatformAccountsSettingsView: View {
         List {
             Section("平台") {
                 ForEach(ComicPlatform.onlinePlatforms) { platform in
-                    NavigationLink {
-                        PlatformLoginView(platform: platform)
-                    } label: {
-                        PlatformAccountRow(
-                            platform: platform,
-                            account: platformAccounts.account(for: platform)
-                        )
+                    if platform == .copyManga {
+                        NavigationLink {
+                            HomeComicSourceFeaturePage(platform: platform, service: ComicContentService(), showsAccountSection: false)
+                        } label: {
+                            HomeComicSourceRow(platform: platform, account: nil)
+                        }
+                    } else {
+                        NavigationLink {
+                            PlatformLoginView(platform: platform)
+                        } label: {
+                            PlatformAccountRow(platform: platform, account: platformAccounts.account(for: platform))
+                        }
                     }
                 }
             }
@@ -47,7 +52,7 @@ struct PlatformLoginView: View {
         switch platform {
         case .picacg, .jmComic, .htManga:
             true
-        case .nhentai, .eHentai, .hitomi, .local:
+        case .nhentai, .eHentai, .hitomi, .copyManga, .local:
             false
         }
     }

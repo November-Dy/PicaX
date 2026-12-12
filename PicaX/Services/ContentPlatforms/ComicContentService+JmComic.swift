@@ -78,13 +78,10 @@ extension ComicContentService {
     }
 
     func loadJmComicFavorites(account: PlatformAccount, folderID: String? = nil, page: Int = 1) async throws -> ComicFavoritePage {
-        let context = try await jmAuthenticatedContext(account: account)
-        let cookies = context.cookies
-        let baseURL = context.loginInfo.baseURL
         let sort = PlatformFeatureSettings.jmFavoriteSort()
         let folderID = folderID?.nilIfEmpty ?? "0"
         let page = max(page, 1)
-        let json = try await jmJSON(path: "favorite?page=\(page)&folder_id=\(folderID.urlEncoded)&o=\(sort)", cookies: cookies, baseURL: baseURL)
+        let json = try await jmAccountJSON(account: account, path: "favorite?page=\(page)&folder_id=\(folderID.urlEncoded)&o=\(sort)")
         let items = try jmComicItems(from: json, favoriteDate: Date())
         return ComicFavoritePage(items: items, page: page, hasMore: !items.isEmpty)
     }
@@ -93,10 +90,7 @@ extension ComicContentService {
         guard let account else {
             throw ComicContentError.loginRequired("JMComic 收藏需要先登录平台账号。")
         }
-        let context = try await jmAuthenticatedContext(account: account)
-        let cookies = context.cookies
-        let baseURL = context.loginInfo.baseURL
-        guard let json = try await jmJSON(path: "favorite", cookies: cookies, baseURL: baseURL) as? [String: Any] else {
+        guard let json = try await jmAccountJSON(account: account, path: "favorite") as? [String: Any] else {
             throw ComicContentError.invalidResponse("JMComic 收藏夹响应不是对象。")
         }
         let folders = (json["folder_list"] as? [[String: Any]] ?? []).compactMap { folder -> PlatformFavoriteFolder? in
@@ -111,82 +105,23 @@ extension ComicContentService {
         guard let account else {
             throw ComicContentError.loginRequired("JMComic 收藏需要先登录平台账号。")
         }
-        let context = try await jmAuthenticatedContext(account: account)
-        let cookies = context.cookies
-        let baseURL = context.loginInfo.baseURL
         let id = jmComicID(from: item.id)
-        let first = try await jmJSON(path: "favorite", method: "POST", body: "aid=\(id.urlEncoded)", cookies: cookies, baseURL: baseURL) as? [String: Any]
+        let first = try await jmAccountJSON(account: account, path: "favorite", method: "POST", body: "aid=\(id.urlEncoded)") as? [String: Any]
         if jmString(first?["type"]) != "add" {
-            _ = try await jmJSON(path: "favorite", method: "POST", body: "aid=\(id.urlEncoded)", cookies: cookies, baseURL: baseURL)
+            _ = try await jmAccountJSON(account: account, path: "favorite", method: "POST", body: "aid=\(id.urlEncoded)")
         }
         if folderID != "0" {
-            _ = try await jmJSON(path: "favorite_folder", method: "POST", body: "type=move&folder_id=\(folderID.urlEncoded)&aid=\(id.urlEncoded)", cookies: cookies, baseURL: baseURL)
+            _ = try await jmAccountJSON(account: account, path: "favorite_folder", method: "POST", body: "type=move&folder_id=\(folderID.urlEncoded)&aid=\(id.urlEncoded)")
         }
     }
 
-    func likeJmComic(item: ComicListItem) async throws {
-        let id = jmComicID(from: item.id)
-        _ = try await jmJSON(path: "like", method: "POST", body: "id=\(id.urlEncoded)")
-    }
-
-    @discardableResult
-    func jmLogin(account: PlatformAccount, cookies: HTTPCookieStorage) async throws -> String {
-        let context = try await jmAuthenticatedContext(account: account)
-        for cookie in context.cookies.cookies ?? [] {
-            cookies.setCookie(cookie)
+    func likeJmComic(item: ComicListItem, account: PlatformAccount?) async throws {
+        let body = "id=\(jmComicID(from: item.id).urlEncoded)"
+        if let account {
+            _ = try await jmAccountJSON(account: account, path: "like", method: "POST", body: body)
+        } else {
+            _ = try await jmJSON(path: "like", method: "POST", body: body)
         }
-        return context.loginInfo.baseURL
-    }
-
-    func jmLoginInfo(account: PlatformAccount, cookies: HTTPCookieStorage) async throws -> JmLoginInfo {
-        let context = try await jmAuthenticatedContext(account: account)
-        for cookie in context.cookies.cookies ?? [] {
-            cookies.setCookie(cookie)
-        }
-        return context.loginInfo
-    }
-
-    func jmLoginInfo(username: String, password: String, cookies: HTTPCookieStorage) async throws -> JmLoginInfo {
-        let body = "username=\(username.urlEncoded)&password=\(password.urlEncoded)"
-        var lastError: Error?
-        for baseURL in jmBaseURLs {
-            do {
-                let json = try await jmJSON(path: "login", method: "POST", body: body, cookies: cookies, baseURL: baseURL)
-                guard let dict = json as? [String: Any],
-                      let username = dict["username"] as? String,
-                      !username.isEmpty else {
-                    throw ComicContentError.invalidResponse("JMComic 登录响应缺少用户信息。")
-                }
-                return JmLoginInfo(baseURL: baseURL, userID: jmString(dict["uid"]))
-            } catch where error.isTaskCancellation {
-                throw error
-            } catch {
-                lastError = error
-            }
-        }
-        throw lastError ?? ComicContentError.loginRequired("JMComic 登录失败。")
-    }
-
-    func jmStoredLoginInfo(account: PlatformAccount) throws -> JmLoginInfo {
-        let baseURL = account.credential.baseURL?.nilIfEmpty ?? jmBaseURLs.first ?? "https://18comic.vip"
-        return JmLoginInfo(baseURL: baseURL, userID: account.credential.profile?.username)
-    }
-
-    func jmAuthenticatedContext(account: PlatformAccount) async throws -> (cookies: HTTPCookieStorage, loginInfo: JmLoginInfo) {
-        let storedLoginInfo = try jmStoredLoginInfo(account: account)
-        let storedCookies = account.credential.cookieStorage()
-        if let url = URL(string: storedLoginInfo.baseURL),
-           storedCookies.cookies(for: url)?.contains(where: { $0.name == "AVS" && !$0.value.isEmpty }) == true {
-            return (storedCookies, storedLoginInfo)
-        }
-
-        guard let password = account.credential.password?.nilIfEmpty else {
-            throw ComicContentError.loginRequired("JMComic 登录信息已失效，请重新登录。")
-        }
-
-        let cookies = HTTPCookieStorage.makeEphemeral()
-        let loginInfo = try await jmLoginInfo(username: account.username, password: password, cookies: cookies)
-        return (cookies, loginInfo)
     }
 
     func loadJmComicDetail(item: ComicListItem) async throws -> ComicDetailInfo {
@@ -278,10 +213,8 @@ extension ComicContentService {
         guard let account else {
             throw ComicContentError.loginRequired("JMComic 评论需要先登录平台账号。")
         }
-        let cookies = HTTPCookieStorage.makeEphemeral()
-        let baseURL = try await jmLogin(account: account, cookies: cookies)
         let id = jmComicID(from: item.id)
-        _ = try await jmJSON(path: "comment", method: "POST", body: "comment=\(content.urlEncoded)&status=undefined&aid=\(id.urlEncoded)", cookies: cookies, baseURL: baseURL)
+        _ = try await jmAccountJSON(account: account, path: "comment", method: "POST", body: "comment=\(content.urlEncoded)&status=undefined&aid=\(id.urlEncoded)")
     }
 
     func jmComment(from doc: [String: Any]) -> ComicComment {
@@ -359,6 +292,7 @@ extension ComicContentService {
         let (data, response) = try await dataResponseWithRetry(for: request, cookies: cookies)
         if let httpResponse = response as? HTTPURLResponse {
             if httpResponse.statusCode == 401 {
+                if cookies != nil && path != "login" { throw JmSessionExpired() }
                 let message = jmPlainErrorMessage(data) ?? "JMComic 登录状态无效。"
                 throw ComicContentError.loginRequired(message)
             }
@@ -372,6 +306,10 @@ extension ComicContentService {
 
         guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw ComicContentError.invalidResponse("JMComic 响应不是 JSON 对象。")
+        }
+        if JmSession.rejected(envelope) {
+            if cookies != nil && path != "login" { throw JmSessionExpired() }
+            throw ComicContentError.loginRequired(jmPlainErrorMessage(data) ?? "JMComic 登录失败。")
         }
         guard let encrypted = envelope["data"] as? String, !encrypted.isEmpty else {
             if let dataList = envelope["data"] as? [Any], dataList.isEmpty {
@@ -417,7 +355,7 @@ extension ComicContentService {
     }
 
     func jmDecrypt(_ input: String, secret: String) throws -> String {
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = input.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
         guard let encrypted = Data(base64Encoded: trimmed) else {
             throw ComicContentError.invalidResponse("JMComic 域名数据不是有效 Base64。")
         }

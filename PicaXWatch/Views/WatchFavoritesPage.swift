@@ -64,7 +64,7 @@ struct WatchFavoritesPage: View {
         switch platform {
         case .eHentai, .jmComic, .htManga:
             return true
-        case .picacg, .nhentai, .hitomi:
+        case .picacg, .nhentai, .hitomi, .copyManga:
             return false
         }
     }

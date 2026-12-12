@@ -7,12 +7,12 @@ final class JmAPIEndpointDiscoveryTests: XCTestCase {
         let payload = #"""
         {
             "Server": [
-                "www.cdnhjk.net",
-                "https://www.cdngwc.cc/",
+                "www.cdnutc.club",
+                "https://www.cdnutc.cc/",
                 "www.cdngwc.net",
                 "www.cdngwc.club",
                 "www.cdnutc.me",
-                "www.cdnhjk.net",
+                "www.cdnutc.club",
                 ""
             ]
         }
@@ -21,8 +21,8 @@ final class JmAPIEndpointDiscoveryTests: XCTestCase {
         XCTAssertEqual(
             try ComicContentService.jmAPIBaseURLs(fromDomainPayload: payload),
             [
-                "https://www.cdnhjk.net",
-                "https://www.cdngwc.cc",
+                "https://www.cdnutc.club",
+                "https://www.cdnutc.cc",
                 "https://www.cdngwc.net",
                 "https://www.cdngwc.club",
                 "https://www.cdnutc.me"
@@ -30,15 +30,14 @@ final class JmAPIEndpointDiscoveryTests: XCTestCase {
         )
     }
 
-    func testFallbackServersMatchLatestAPKConfiguration() {
+    func testFallbackServersMatchRemoteServerList() {
         XCTAssertEqual(
             JmAPIEndpoint.fallbackBaseURLs,
             [
-                "https://www.cdnhjk.net",
-                "https://www.cdngwc.cc",
+                "https://www.cdnutc.club",
+                "https://www.cdnutc.cc",
                 "https://www.cdngwc.net",
-                "https://www.cdngwc.club",
-                "https://www.cdnutc.me"
+                "https://www.cdngwc.club"
             ]
         )
     }

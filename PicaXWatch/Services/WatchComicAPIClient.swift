@@ -8,6 +8,10 @@ struct WatchComicAPIClient: Sendable {
         self.session = session
     }
 
+    var copyManga: CopyMangaClient {
+        CopyMangaClient { [session] request in try await session.data(for: request) }
+    }
+
     func loadExplore(platform: WatchComicPlatform, kind: WatchDiscoveryKind, account: WatchPlatformAccount?, page: Int = 1) async throws -> [WatchComicItem] {
         switch platform {
         case .picacg:
@@ -20,6 +24,9 @@ struct WatchComicAPIClient: Sendable {
             return try await loadEhentaiExplore(kind: kind, page: page)
         case .hitomi:
             return try await loadHitomiExplore(kind: kind, page: page)
+        case .copyManga:
+            guard kind != .random else { throw WatchComicAPIError.unsupported("拷贝漫画没有随机入口。") }
+            return try await copyMangaItems(kind == .latest ? .latest : .popular, page: page)
         case .htManga:
             return try await loadHtMangaExplore(kind: kind, page: page)
         }
@@ -46,6 +53,8 @@ struct WatchComicAPIClient: Sendable {
             return try await searchEhentai(query: trimmed, page: page)
         case .hitomi:
             return try await searchHitomi(query: trimmed, page: page)
+        case .copyManga:
+            return try await copyMangaItems(.fromQuery(trimmed), page: page)
         case .htManga:
             return try await searchHtManga(query: trimmed, page: page)
         }
@@ -68,8 +77,8 @@ struct WatchComicAPIClient: Sendable {
             return try await loadEhentaiFavoriteFolders(account: account)
         case .htManga:
             return try await loadHtMangaFavoriteFolders(account: account)
-        case .hitomi:
-            throw WatchComicAPIError.unsupported("Hitomi 没有平台账号收藏接口。")
+        case .hitomi, .copyManga:
+            throw WatchComicAPIError.unsupported("\(platform.title) 没有平台账号收藏接口。")
         }
     }
 
@@ -88,8 +97,8 @@ struct WatchComicAPIClient: Sendable {
             return try await loadEhentaiFavorites(account: account, folderID: folder?.id, page: page)
         case .htManga:
             return try await loadHtMangaFavorites(account: account, folderID: folder?.id, page: page)
-        case .hitomi:
-            throw WatchComicAPIError.unsupported("Hitomi 没有平台账号收藏接口。")
+        case .hitomi, .copyManga:
+            throw WatchComicAPIError.unsupported("\(platform.title) 没有平台账号收藏接口。")
         }
     }
 
@@ -103,6 +112,8 @@ struct WatchComicAPIClient: Sendable {
             return Self.jmComicCategories
         case .hitomi:
             return Self.hitomiCategories
+        case .copyManga:
+            return try await loadCopyMangaCategories()
         case .htManga:
             return Self.htMangaCategories
         case .eHentai:
@@ -122,6 +133,8 @@ struct WatchComicAPIClient: Sendable {
             return try await searchEhentai(query: category.query, page: page)
         case .hitomi:
             return try await searchHitomi(query: category.query, page: page)
+        case .copyManga:
+            return try await copyMangaItems(.fromQuery(category.query), page: page)
         case .htManga:
             return try await searchHtManga(category: category, page: page)
         }
@@ -139,6 +152,8 @@ struct WatchComicAPIClient: Sendable {
             return try await loadEhentaiDetail(item: item)
         case .hitomi:
             return try await loadHitomiDetail(item: item)
+        case .copyManga:
+            return try await loadCopyMangaDetail(item: item)
         case .htManga:
             return try await loadHtMangaDetail(item: item)
         }
@@ -157,6 +172,8 @@ struct WatchComicAPIClient: Sendable {
             urls = try await loadEhentaiImages(item: item)
         case .hitomi:
             urls = try await loadHitomiImages(item: item)
+        case .copyManga:
+            urls = try await copyManga.images(id: item.id, chapterID: chapter.id)
         case .htManga:
             urls = try await loadHtMangaImages(item: item)
         }
@@ -411,20 +428,17 @@ private extension WatchComicAPIClient {
     }
 
     func loadJmComicFavorites(account: WatchPlatformAccount, folderID: String? = nil, page: Int) async throws -> [WatchComicItem] {
-        let context = try await jmAuthenticatedContext(account: account)
         let sort = jmFavoriteSort()
         let folderID = folderID?.nonEmptyValue ?? "0"
-        let json = try await jmJSON(
-            path: "favorite?page=\(max(page, 1))&folder_id=\(folderID.urlEncoded)&o=\(sort)",
-            cookies: context.cookies,
-            baseURL: context.baseURL
+        let json = try await jmAccountJSON(
+            account: account,
+            path: "favorite?page=\(max(page, 1))&folder_id=\(folderID.urlEncoded)&o=\(sort)"
         )
         return try jmComicItems(from: json, favoriteDate: Date())
     }
 
     func loadJmComicFavoriteFolders(account: WatchPlatformAccount) async throws -> [WatchFavoriteFolder] {
-        let context = try await jmAuthenticatedContext(account: account)
-        guard let json = try await jmJSON(path: "favorite", cookies: context.cookies, baseURL: context.baseURL) as? [String: Any] else {
+        guard let json = try await jmAccountJSON(account: account, path: "favorite") as? [String: Any] else {
             throw WatchComicAPIError.invalidResponse("JMComic 收藏夹响应不是对象。")
         }
         let folders = (json["folder_list"] as? [[String: Any]] ?? []).compactMap { folder -> WatchFavoriteFolder? in
@@ -445,36 +459,46 @@ private extension WatchComicAPIClient {
         return try jmComicItems(from: json)
     }
 
-    func jmAuthenticatedContext(account: WatchPlatformAccount) async throws -> (cookies: HTTPCookieStorage, baseURL: String) {
-        let cookies = HTTPCookieStorage.makeEphemeral()
-        for cookie in account.credential.cookies.compactMap(\.httpCookie) {
-            cookies.setCookie(cookie)
-        }
-        let baseURL = account.credential.baseURL?.nonEmptyValue ?? jmBaseURLs.first ?? "https://18comic.vip"
-        if let url = URL(string: baseURL),
-           cookies.cookies(for: url)?.contains(where: { $0.name == "AVS" && !$0.value.isEmpty }) == true {
-            return (cookies, baseURL)
-        }
-
-        guard let password = account.credential.password?.nonEmptyValue else {
-            throw WatchComicAPIError.loginRequired("JMComic 登录信息已失效，请在 iPhone 重新登录后同步。")
-        }
-
-        let loginBaseURL = try await jmLogin(username: account.username, password: password, cookies: cookies)
-        return (cookies, loginBaseURL)
+    func jmAccountJSON(account: WatchPlatformAccount, path: String) async throws -> Any {
+        let bases = jmBaseURLs
+        let credential = account.credential
+        return try await JmSessionController.shared.perform(
+            id: .init(username: account.username, loggedInAt: account.loggedInAt),
+            restore: {
+                let base = credential.baseURL?.nonEmptyValue ?? bases[0]
+                let cookies = HTTPCookieStorage.makeEphemeral()
+                if bases.contains(base) || credential.password?.nonEmptyValue == nil {
+                    for cookie in credential.cookies.compactMap(\.httpCookie) {
+                        cookies.setCookie(cookie)
+                    }
+                }
+                return JmSession(baseURL: base, userID: credential.profile?.username, cookies: cookies)
+            },
+            login: {
+                guard let password = credential.password?.nonEmptyValue else { throw JmSessionExpired() }
+                return try await jmLogin(username: account.username, password: password)
+            },
+            request: { session in
+                try await jmJSON(path: path, cookies: session.cookies, baseURL: session.baseURL)
+            }
+        )
     }
 
-    func jmLogin(username: String, password: String, cookies: HTTPCookieStorage) async throws -> String {
-        let body = "username=\(username.urlEncoded)&password=\(password.urlEncoded)"
+    func jmLogin(username: String, password: String) async throws -> JmSession {
+        let body = JmSession.loginBody(username: username, password: password)
         var lastError: Error?
         for baseURL in jmBaseURLs {
+            let cookies = HTTPCookieStorage.makeEphemeral()
             do {
                 guard let json = try await jmJSON(path: "login", method: "POST", body: body, cookies: cookies, baseURL: baseURL) as? [String: Any],
-                      let username = jmString(json["username"]),
-                      !username.isEmpty else {
+                      let username = jmString(json["username"]), !username.isEmpty else {
                     throw WatchComicAPIError.invalidResponse("JMComic 登录响应缺少用户信息。")
                 }
-                return baseURL
+                let session = JmSession(baseURL: baseURL, userID: jmString(json["uid"]), cookies: cookies)
+                guard session.hasAVS else { throw WatchComicAPIError.invalidResponse("JMComic 登录未返回会话。") }
+                return session
+            } catch where error.isTaskCancellation || error is JmSessionExpired {
+                throw error
             } catch {
                 lastError = error
             }
@@ -522,6 +546,7 @@ private extension WatchComicAPIClient {
         guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw WatchComicAPIError.invalidResponse("JMComic 响应不是 JSON 对象。")
         }
+        if JmSession.rejected(envelope) { throw JmSessionExpired() }
         guard let encrypted = envelope["data"] as? String, !encrypted.isEmpty else {
             if let dataList = envelope["data"] as? [Any], dataList.isEmpty {
                 throw WatchComicAPIError.invalidResponse("JMComic 返回空数据。")
@@ -617,7 +642,7 @@ private extension WatchComicAPIClient {
             .components(separatedBy: .newlines)
             .map { normalizedBaseURL($0, fallback: "") }
             .filter { !$0.isEmpty && URL(string: $0)?.host != nil }
-        return uniqueBaseURLs(configured + ["https://www.cdnhjk.net", "https://www.cdngwc.cc", "https://www.cdngwc.net", "https://www.cdngwc.club", "https://www.cdnutc.me"])
+        return uniqueBaseURLs(configured + JmAPIConfiguration.defaultBaseURLs)
     }
 
     var jmImageBaseURL: String {
@@ -918,7 +943,7 @@ private extension WatchComicAPIClient {
     }
 
     func loadHtMangaDetail(item: WatchComicItem) async throws -> WatchComicDetailInfo {
-        let base = "https://www.wnacg.com"
+        let base = htMangaBaseURL
         let id = firstNumber(in: item.id) ?? item.id
         guard let url = URL(string: "\(base)/photos-index-page-1-aid-\(id).html") else {
             throw WatchComicAPIError.invalidURL("htmanga detail \(item.id)")
@@ -1239,7 +1264,7 @@ private extension WatchComicAPIClient {
             throw WatchComicAPIError.invalidURL("htmanga images \(item.id)")
         }
         let html = try await requestString(url: url, headers: webHeaders(referer: htMangaBaseURL))
-        let images = htMangaImageURLs(from: html)
+        let images = HtMangaGallery.imageURLs(in: html)
         guard !images.isEmpty else {
             throw WatchComicAPIError.invalidResponse("绅士漫画阅读页没有返回图片。")
         }
@@ -1262,7 +1287,7 @@ private extension WatchComicAPIClient {
 
 private extension WatchComicAPIClient {
     var ehentaiBaseURL: String { "https://e-hentai.org" }
-    var htMangaBaseURL: String { "https://www.wnacg.com" }
+    var htMangaBaseURL: String { HtMangaGallery.defaultBaseURL }
 
     func loadEhentaiExplore(kind: WatchDiscoveryKind, page: Int) async throws -> [WatchComicItem] {
         let pageIndex = max(page - 1, 0)
@@ -1463,18 +1488,6 @@ private extension WatchComicAPIClient {
                 pageCount: pages,
                 favoriteDate: favoriteDate
             )
-        }
-    }
-
-    func htMangaImageURLs(from html: String) -> [String] {
-        var seen = Set<String>()
-        return html.regexMatches(
-            #"//[^"\\\s,}]+?\.(?:jpe?g|png|webp|gif|avif)"#,
-            options: [.caseInsensitive]
-        )
-        .compactMap { match in
-            let url = "https://\(match.drop(while: { $0 == "/" }))"
-            return seen.insert(url).inserted ? url : nil
         }
     }
 
@@ -1702,6 +1715,7 @@ private extension WatchComicAPIClient {
                 }
                 cookies.setCookies(HTTPCookie.cookies(withResponseHeaderFields: fields, for: url), for: url, mainDocumentURL: url)
             }
+            if httpResponse.statusCode == 401, cookies != nil { throw JmSessionExpired() }
             if httpResponse.statusCode == 405, let methodNotAllowedMessage {
                 throw WatchComicAPIError.server(methodNotAllowedMessage)
             }

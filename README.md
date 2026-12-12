@@ -36,6 +36,7 @@ alt="Get it on GitHub" align="center" height="80" /></a>
 - E-Hentai / ExHentai
 - Hitomi
 - 绅士漫画
+- 拷贝漫画（主应用与 Apple Watch 均可浏览公开作品、搜索、按题材筛选和分章阅读，主应用支持本地收藏和下载）
 
 ## 已有功能
 
@@ -145,7 +146,7 @@ alt="Get it on GitHub" align="center" height="80" /></a>
 
 3. 选择 `PicaX` scheme，并选择 iOS 模拟器、真机、macOS 或 visionOS 目标进行构建运行。
 
-项目当前部署目标为 iOS 15.2 / watchOS 9.0 / macOS 26.0 / visionOS 26.0，Live Activity 扩展的部署目标为 iOS 16.1。由于项目包含 iOS 26、macOS 26 和 visionOS 26 API 的条件适配，构建时需要 Xcode 26 或更新版本；生成的 iOS 主应用仍可运行在 iOS 15.2 及更高版本。
+项目当前部署目标为 iOS 15.2 / watchOS 9.0 / macOS 26.0 / visionOS 26.0，Live Activity 扩展的部署目标为 iOS 16.1。构建完整的 iPhone Duo 适配版本需要 Xcode 27 或更高版本（Swift 6.4 及以上，iOS SDK 27.1 及以上）。生成的 iOS 主应用仍可运行在 iOS 15.2 及更高版本。
 
 ### Telegram CI 发布
 

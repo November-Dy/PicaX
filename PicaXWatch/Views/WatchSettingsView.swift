@@ -259,7 +259,7 @@ struct WatchPlatformAccountsPage: View {
 
     private var missingPlatforms: [WatchComicPlatform] {
         let synced = Set(accountSyncStore.snapshot.platformAccounts.map(\.platformID))
-        return WatchComicPlatform.allCases.filter { !synced.contains($0.id) }
+        return WatchComicPlatform.allCases.filter { $0 != .copyManga && !synced.contains($0.id) }
     }
 
     private var syncStateText: String {
@@ -280,6 +280,7 @@ struct WatchPlatformAccountsPage: View {
 }
 
 struct WatchDiscoverySettingsPage: View {
+    @AppStorage(CopyMangaClient.apiSetting) private var copyMangaAPI = CopyMangaClient.defaultAPI
     @AppStorage(WatchSettingsKey.defaultExplorePlatform) private var defaultExplorePlatformID = WatchComicPlatform.picacg.rawValue
     @AppStorage(WatchSettingsKey.showsAllExplorePlatforms) private var showsAllExplorePlatforms = false
 
@@ -293,6 +294,10 @@ struct WatchDiscoverySettingsPage: View {
                     }
                 }
                 Toggle("显示全部平台", isOn: $showsAllExplorePlatforms)
+            }
+            Section("拷贝漫画") {
+                TextField("API 地址", text: $copyMangaAPI)
+                Button("恢复默认 API 地址") { copyMangaAPI = CopyMangaClient.defaultAPI }
             }
         }
         .navigationTitle("发现")

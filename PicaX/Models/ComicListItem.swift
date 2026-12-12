@@ -100,7 +100,7 @@ struct ComicListItem: Identifiable, Equatable, Codable, Sendable {
         switch platform {
         case .picacg, .nhentai, .eHentai, .jmComic:
             true
-        case .htManga, .hitomi, .local:
+        case .htManga, .hitomi, .copyManga, .local:
             false
         }
     }
@@ -192,7 +192,7 @@ extension ComicListItem {
                 value: jmPlateNumber,
                 systemImage: "number.square"
             )
-        case .nhentai, .eHentai, .hitomi, .htManga:
+        case .nhentai, .eHentai, .hitomi, .htManga, .copyManga:
             shareURLString.map {
                 ComicCopyAction(
                     title: "复制分享链接",
@@ -220,6 +220,9 @@ extension ComicListItem {
             }
             guard let id = firstNumber(in: self.id) else { return nil }
             return "\(baseURL)/galleries/\(id).html"
+        case .copyManga:
+            return URL(string: PlatformFeatureSettings.frontendBaseURL(for: .copyManga))?
+                .appendingPathComponent("comic").appendingPathComponent(id).absoluteString
         case .htManga:
             let baseURL = PlatformFeatureSettings.frontendBaseURL(for: .htManga)
             if let urlString = normalizedWebURLString(allowedHosts: allowedHosts(for: .htManga, defaults: ["www.wnacg.com", "wnacg.com", "www.htmanga3.top", "htmanga3.top"])) {
@@ -484,6 +487,8 @@ enum ComicExploreEntry: Hashable, Identifiable {
             [.latest, .popular(.today), .popular(.week), .popular(.month), .popular(.allTime)]
         case .eHentai:
             [.latest, .popular(.today)]
+        case .copyManga:
+            [.latest, .popular(.allTime)]
         case .htManga:
             [.latest, .popular(.today), .popular(.week), .popular(.month)]
         case .jmComic:
@@ -584,7 +589,7 @@ nonisolated struct ComicSearchAdvancedOptions: Equatable, Codable, Sendable {
             nhentaiSort
         case .jmComic:
             jmComicSort
-        case .eHentai, .htManga, .hitomi, .local:
+        case .eHentai, .htManga, .hitomi, .copyManga, .local:
             ""
         }
     }
@@ -597,7 +602,7 @@ nonisolated struct ComicSearchAdvancedOptions: Equatable, Codable, Sendable {
             nhentaiSort = value
         case .jmComic:
             jmComicSort = value
-        case .eHentai, .htManga, .hitomi, .local:
+        case .eHentai, .htManga, .hitomi, .copyManga, .local:
             break
         }
     }
@@ -618,7 +623,7 @@ nonisolated struct ComicSearchAdvancedOptions: Equatable, Codable, Sendable {
             nhentaiLanguage
         case .eHentai:
             ehentaiLanguage
-        case .picacg, .jmComic, .htManga, .hitomi, .local:
+        case .picacg, .jmComic, .htManga, .hitomi, .copyManga, .local:
             nil
         }
     }
@@ -629,7 +634,7 @@ nonisolated struct ComicSearchAdvancedOptions: Equatable, Codable, Sendable {
             nhentaiLanguage = language
         case .eHentai:
             ehentaiLanguage = language
-        case .picacg, .jmComic, .htManga, .hitomi, .local:
+        case .picacg, .jmComic, .htManga, .hitomi, .copyManga, .local:
             break
         }
     }
@@ -644,7 +649,7 @@ nonisolated struct ComicSearchAdvancedOptions: Equatable, Codable, Sendable {
             jmComicSort != "mr"
         case .eHentai:
             ehentaiLanguage != nil
-        case .htManga, .hitomi, .local:
+        case .htManga, .hitomi, .copyManga, .local:
             false
         }
     }
@@ -708,7 +713,7 @@ extension ComicPlatform {
                 ComicSearchSortChoice(value: "mp", title: "最多图片"),
                 ComicSearchSortChoice(value: "tf", title: "最多喜欢")
             ]
-        case .eHentai, .htManga, .hitomi, .local:
+        case .eHentai, .htManga, .hitomi, .copyManga, .local:
             []
         }
     }

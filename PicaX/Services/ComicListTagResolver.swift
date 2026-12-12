@@ -113,7 +113,7 @@ struct ComicListTagResolver: Sendable {
                 )
             }
             return EhTagTranslationService.translatedAnyTagTitle(normalized)
-        case .picacg, .jmComic, .htManga, .local:
+        case .picacg, .jmComic, .htManga, .copyManga, .local:
             return tag
         }
     }

@@ -195,7 +195,7 @@ nonisolated enum PlatformCookieLoginParser {
             token = nil
             refreshToken = nil
             tokenType = nil
-        case .picacg, .local:
+        case .picacg, .copyManga, .local:
             throw PlatformCookieLoginError.unsupportedPlatform(platform)
         }
 
@@ -236,7 +236,7 @@ nonisolated enum PlatformCookieLoginParser {
             return presentNames.contains("AVS") ? [] : ["AVS"]
         case .htManga, .hitomi:
             return []
-        case .picacg, .local:
+        case .picacg, .copyManga, .local:
             return []
         }
     }
@@ -253,7 +253,7 @@ nonisolated enum PlatformCookieLoginParser {
             ["PHPSESSID", "remember", "cf_clearance"]
         case .hitomi:
             ["cf_clearance"]
-        case .picacg, .local:
+        case .picacg, .copyManga, .local:
             []
         }
     }
@@ -291,7 +291,7 @@ nonisolated enum PlatformCookieLoginParser {
                 return [".hitomi.la", host]
             }
             return [".hitomi.la"]
-        case .picacg, .local:
+        case .picacg, .copyManga, .local:
             return host.map { [$0] } ?? []
         }
     }

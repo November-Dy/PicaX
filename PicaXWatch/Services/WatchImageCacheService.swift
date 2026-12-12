@@ -255,7 +255,9 @@ enum WatchImageCacheService {
             "Accept-Language": "zh-CN,zh-TW;q=0.9,zh;q=0.8,en-US;q=0.7,en;q=0.6",
             "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
         ]
-        if host.contains("nhentai") {
+        if HtMangaGallery.isImageHost(url) {
+            headers["Referer"] = HtMangaGallery.defaultBaseURL + "/"
+        } else if host.contains("nhentai") {
             headers["Referer"] = "https://nhentai.net/"
         } else if host.contains("e-hentai") || host.contains("exhentai") || host.contains("ehgt") {
             headers["Referer"] = "https://e-hentai.org/"
