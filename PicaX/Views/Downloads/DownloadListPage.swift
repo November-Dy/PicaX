@@ -27,6 +27,7 @@ struct DownloadListPage: View {
     @State private var sortOption: DownloadSortOption = .recentlyViewed
     @State private var sortDirection: DownloadSortDirection = .descending
     @State private var displayRecords: [DownloadRecord] = []
+    @State private var randomSortKeys: [String: UInt64] = [:]
     @State private var exportingRecordTitle: String?
     @State private var archiveExportDocument = DownloadedComicExportDocument()
     @State private var archiveExportFileName = "漫画.zip"
@@ -195,7 +196,12 @@ struct DownloadListPage: View {
             ReadingListReaderPage(request: request, service: service)
         }
         .picaxNavigationDestination(item: $searchRequest) { request in
-            ComicTagComicsPage(tag: request.tag, service: service)
+            ComicSearchPage(
+                initialQuery: request.tag.generalSearchQuery,
+                platform: request.tag.platform,
+                recordsInitialSearchInHistory: false,
+                service: service
+            )
         }
         .picaxToast($toastMessage)
         // Compute the recent-view order on entry without reordering an existing navigation stack.
@@ -214,7 +220,10 @@ struct DownloadListPage: View {
         .picaxOnChange(of: completionFilter) { _, _ in
             refreshDisplayRecords()
         }
-        .picaxOnChange(of: sortOption) { _, _ in
+        .picaxOnChange(of: sortOption) { oldValue, newValue in
+            if newValue == .random, oldValue != .random {
+                randomSortKeys.removeAll()
+            }
             refreshDisplayRecords()
         }
         .picaxOnChange(of: sortDirection) { _, _ in
@@ -588,6 +597,12 @@ struct DownloadListPage: View {
             }
         }
 
+        if sortOption == .random {
+            for record in records where randomSortKeys[record.id] == nil {
+                randomSortKeys[record.id] = UInt64.random(in: 0..<UInt64.max)
+            }
+        }
+
         records.sort { lhs, rhs in
             switch sortDirection {
             case .ascending:
@@ -614,6 +629,13 @@ struct DownloadListPage: View {
 
     private func isOrdered(_ lhs: DownloadRecord, before rhs: DownloadRecord) -> Bool {
         switch sortOption {
+        case .random:
+            let lhsKey = randomSortKeys[lhs.id] ?? 0
+            let rhsKey = randomSortKeys[rhs.id] ?? 0
+            if lhsKey == rhsKey {
+                return lhs.updatedAt < rhs.updatedAt
+            }
+            return lhsKey < rhsKey
         case .recentlyViewed:
             let lhsViewedAt = readingHistory.record(for: lhs.item)?.viewedAt ?? .distantPast
             let rhsViewedAt = readingHistory.record(for: rhs.item)?.viewedAt ?? .distantPast
@@ -954,6 +976,7 @@ private enum DownloadCompletionFilter: String, CaseIterable, Identifiable {
 
 private enum DownloadSortOption: String, CaseIterable, Identifiable {
     case recentlyViewed
+    case random
     case updatedAt
     case title
     case size
@@ -965,6 +988,8 @@ private enum DownloadSortOption: String, CaseIterable, Identifiable {
         switch self {
         case .recentlyViewed:
             "最近看过"
+        case .random:
+            "随机"
         case .updatedAt:
             "最近更新"
         case .title:

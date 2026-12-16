@@ -48,7 +48,12 @@ struct HomePage: View {
             DownloadedComicReaderPage(request: request, service: contentService)
         }
         .picaxNavigationDestination(item: $downloadedSearchRequest) { request in
-            ComicTagComicsPage(tag: request.tag, service: contentService)
+            ComicSearchPage(
+                initialQuery: request.tag.generalSearchQuery,
+                platform: request.tag.platform,
+                recordsInitialSearchInHistory: false,
+                service: contentService
+            )
         }
         .picaxNavigationDestination(item: $toolDetailRequest) { request in
             ComicDetailPage(item: request.item, service: contentService)

@@ -323,6 +323,14 @@ struct ComicTagReference: Identifiable, Hashable, Codable {
         let value = MarkdownImageTagContent(title).plainText
         return value.isEmpty ? title : value
     }
+
+    var generalSearchQuery: String {
+        if platform == .picacg,
+           query.hasPrefix("picacg:") || query.hasPrefix("category:") {
+            return displayTitle
+        }
+        return query.isEmpty ? displayTitle : query
+    }
 }
 
 struct ComicCategoryItem: Identifiable, Hashable {

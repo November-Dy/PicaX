@@ -123,8 +123,6 @@ struct ComicSearchPage: View {
     @State private var hiddenTagSuggestionsQuery: String?
     @State private var searchSubmitSuppressionGeneration = 0
     @State private var suppressedSearchSubmitGeneration: Int?
-    @State private var searchCancelRestorationCandidate: String?
-    @State private var searchClearGeneration = 0
     @State private var searchTask: Task<Void, Never>?
     @State private var loadMoreTask: Task<Void, Never>?
     @State private var pendingHistoryRecord: SearchHistoryRecord?
@@ -247,9 +245,6 @@ struct ComicSearchPage: View {
         .picaxSearchFocused($isSearchFocused)
         .picaxOnChange(of: query) { oldValue, newValue in
             handleSearchQueryChange(oldValue: oldValue, newValue: newValue)
-        }
-        .onChange(of: isSearchFocused) { newValue in
-            handleSearchFocusChange(isFocused: newValue)
         }
         .onSubmit(of: .search) {
             if suppressedSearchSubmitGeneration != nil {
@@ -477,44 +472,7 @@ struct ComicSearchPage: View {
             searchTask?.cancel()
             loadMoreTask?.cancel()
             viewModel.cancelCurrentSearch()
-            searchCancelRestorationCandidate = oldValue
-            searchClearGeneration += 1
-            let generation = searchClearGeneration
-
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 180_000_000)
-                guard searchClearGeneration == generation else { return }
-
-                if !query.isEmpty {
-                    searchCancelRestorationCandidate = nil
-                } else if !isSearchFocused {
-                    restoreQueryClearedBySearchCancel(generation: generation)
-                } else {
-                    searchCancelRestorationCandidate = nil
-                }
-            }
-        } else if !newValue.isEmpty {
-            searchCancelRestorationCandidate = nil
-            searchClearGeneration += 1
         }
-    }
-
-    private func handleSearchFocusChange(isFocused: Bool) {
-        guard !isFocused, query.isEmpty else { return }
-        restoreQueryClearedBySearchCancel(generation: searchClearGeneration)
-    }
-
-    private func restoreQueryClearedBySearchCancel(generation: Int) {
-        guard searchClearGeneration == generation,
-              let candidate = searchCancelRestorationCandidate,
-              query.isEmpty else {
-            searchCancelRestorationCandidate = nil
-            return
-        }
-
-        searchCancelRestorationCandidate = nil
-        searchClearGeneration += 1
-        query = candidate
     }
 
     private var searchAccounts: [ComicPlatform: PlatformAccount] {

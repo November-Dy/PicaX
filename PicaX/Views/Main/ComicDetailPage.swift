@@ -339,7 +339,12 @@ private struct ComicDetailContent: View {
             DownloadedComicReaderPage(request: request, service: service)
         }
         .picaxNavigationDestination(item: $selectedTag) { tag in
-            ComicTagComicsPage(tag: tag, service: service)
+            ComicSearchPage(
+                initialQuery: tag.generalSearchQuery,
+                platform: tag.platform,
+                recordsInitialSearchInHistory: false,
+                service: service
+            )
         }
         .picaxComicDetailDestination(
             item: $relatedDetailRequest,
